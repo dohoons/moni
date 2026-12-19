@@ -73,6 +73,7 @@ function Archive() {
   const {
     data: records = [],
     isPending,
+    isFetching,
     error,
     refetch: loadRecords,
   } = useQuery<ArchiveRecord[]>({
@@ -217,20 +218,19 @@ function Archive() {
   }, [records]);
 
   const handleUpdate = async (id: string, parsed: Partial<ParsedInput>, date: string) => {
-    const targetRecord = records.find((record) => record.id === id);
+    const archiveQueryKey = ['archive', yearMonth.year, yearMonth.month] as const;
+    await queryClient.cancelQueries({ queryKey: archiveQueryKey });
+    const currentRecords = queryClient.getQueryData<ArchiveRecord[]>(archiveQueryKey) ?? records;
+    const targetRecord = currentRecords.find((record) => record.id === id);
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
 
-    // 원본 레코드 저장 (롤백용)
-    queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
-      old.map(r => r.id === id ? { ...r, _original: { ...r }, _isSaving: true } : r)
-    );
-
-    // 낙관적 업데이트: 즉시 반영
-    queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
+    // 원본 레코드 저장 (롤백용) + 낙관적 업데이트 즉시 반영
+    queryClient.setQueryData<ArchiveRecord[]>(archiveQueryKey, (old = []) =>
       old.map(r => {
         if (r.id === id) {
           return {
             ...r,
+            _original: { ...r },
             amount: parsed.amount !== undefined ? parsed.amount : r.amount,
             memo: parsed.memo !== undefined ? (parsed.memo || '') : r.memo,
             method: parsed.method !== undefined ? parsed.method : r.method,
@@ -270,11 +270,14 @@ function Archive() {
   };
 
   const handleDelete = async (id: string) => {
-    const targetRecord = records.find((record) => record.id === id);
+    const archiveQueryKey = ['archive', yearMonth.year, yearMonth.month] as const;
+    await queryClient.cancelQueries({ queryKey: archiveQueryKey });
+    const currentRecords = queryClient.getQueryData<ArchiveRecord[]>(archiveQueryKey) ?? records;
+    const targetRecord = currentRecords.find((record) => record.id === id);
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
 
     // 원본 레코드 저장 (롤백용) + 로딩 상태 표시
-    queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
+    queryClient.setQueryData<ArchiveRecord[]>(archiveQueryKey, (old = []) =>
       old.map(r => r.id === id ? { ...r, _original: { ...r }, _isSaving: true } : r)
     );
 
@@ -469,7 +472,7 @@ function Archive() {
         )}
       </main>
 
-      <RefreshFab isRefreshing={isRefreshing} isLoading={isPending} onRefresh={() => void handleManualRefresh()} />
+      <RefreshFab isRefreshing={isRefreshing || (isFetching && !isPending)} isLoading={isPending} onRefresh={() => void handleManualRefresh()} />
     </div>
   );
 }

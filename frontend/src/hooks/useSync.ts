@@ -87,11 +87,21 @@ export function useSync(): UseSyncResult {
 
       // 캐시 무효화하여 데이터 갱신
       queryClient.invalidateQueries({ queryKey: ['stats'] });
+      queryClient.invalidateQueries({ queryKey: ['stats-category-trends'] });
+      queryClient.invalidateQueries({ queryKey: ['archive'] });
       queryClient.invalidateQueries({ queryKey: ['records'] });
     } finally {
       isSyncingRef.current = false;
       setIsSyncing(false);
     }
+  }, [queryClient]);
+
+  // 다른 화면 캐시를 stale 처리하여 화면 이동 시 최신 데이터를 불러오도록 함
+  const markRelatedQueriesStale = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['records'], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: ['archive'], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: ['stats'], refetchType: 'none' });
+    void queryClient.invalidateQueries({ queryKey: ['stats-category-trends'], refetchType: 'none' });
   }, [queryClient]);
 
   // createRecord Mutation
@@ -107,6 +117,7 @@ export function useSync(): UseSyncResult {
           method: data.method ?? null,
           category: data.category ?? null,
         });
+        markRelatedQueriesStale();
         return { queued: false, tempId: data.tempId, createdId: response.data?.id };
       } else {
         const id = addPendingRecord({
@@ -126,6 +137,7 @@ export function useSync(): UseSyncResult {
     mutationFn: async ({ id, data }: { id: string; data: Partial<ParsedInput> & { date?: string } }) => {
       if (isOnline()) {
         await api.updateRecord(id, data);
+        markRelatedQueriesStale();
         return { queued: false };
       } else {
         addPendingRecord({
@@ -147,6 +159,7 @@ export function useSync(): UseSyncResult {
     mutationFn: async (id: string) => {
       if (isOnline()) {
         await api.deleteRecord(id);
+        markRelatedQueriesStale();
         return { queued: false };
       } else {
         // 캐시에서 레코드 정보 가져와서 함께 저장 (삭제 대상 확인용)

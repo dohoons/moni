@@ -25,6 +25,17 @@ import { showAlert, showConfirm } from '../services/message-dialog';
 const PAGE_SIZE = 40;
 type RecordWithMeta = Record & { _isSaving?: boolean; _original?: Record };
 
+function dedupeRecordsById(list: RecordWithMeta[]): RecordWithMeta[] {
+  const seen = new Set<string>();
+  const result: RecordWithMeta[] = [];
+  for (const record of list) {
+    if (seen.has(record.id)) continue;
+    seen.add(record.id);
+    result.push(record);
+  }
+  return result;
+}
+
 function Home() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -40,8 +51,9 @@ function Home() {
     return document.querySelector('header')?.getBoundingClientRect().bottom ?? 76;
   });
   const scrollAnchorRef = useRef<{ id: string; top: number } | null>(null);
-  // 초기 로딩 중 낙관적 업데이트 임시 저장
-  const pendingOptimisticRecords = useRef<RecordWithMeta[]>([]);
+  // 진행 중이거나 초기 로딩 중 완료된 낙관적 생성 항목 추적 (tempId -> RecordWithMeta)
+  const inFlightCreatesRef = useRef<Map<string, RecordWithMeta>>(new Map());
+  const loadingMoreRef = useRef(false);
 
   // Intersection Observer용 ref
   const observerTarget = useRef<HTMLDivElement>(null);
@@ -102,26 +114,41 @@ function Home() {
   const {
     data: records = [],
     isPending,
+    isFetching,
     error,
     refetch: loadRecords,
   } = useQuery<RecordWithMeta[]>({
     queryKey: ['records'],
     queryFn: async () => {
       const response = await api.getRecords({ limit: PAGE_SIZE });
-      const records = response.data || [];
-      if (records.length === PAGE_SIZE) {
-        const lastRecord = records[records.length - 1];
+      const serverRecords = response.data || [];
+      if (serverRecords.length === PAGE_SIZE) {
+        const lastRecord = serverRecords[serverRecords.length - 1];
         setCursor(`${lastRecord.date}|${lastRecord.id}`);
       } else {
         setCursor(null);
       }
-      // 초기 로딩 중 임시 저장된 낙관적 업데이트가 있으면 병합
-      if (pendingOptimisticRecords.current.length > 0) {
-        const merged = [...pendingOptimisticRecords.current, ...records];
-        pendingOptimisticRecords.current = [];
-        return merged;
+
+      if (inFlightCreatesRef.current.size === 0) {
+        return serverRecords;
       }
-      return records;
+
+      const serverIds = new Set(serverRecords.map((r) => r.id));
+      const preserved: RecordWithMeta[] = [];
+      for (const [tempKey, rec] of inFlightCreatesRef.current.entries()) {
+        if (serverIds.has(rec.id)) {
+          // 서버 응답에 이미 포함된 항목은 중복 방지를 위해 제거
+          inFlightCreatesRef.current.delete(tempKey);
+          continue;
+        }
+        preserved.push(rec);
+        if (!rec._isSaving) {
+          // 초기 로딩 중 이미 저장 완료된 항목은 이번 병합으로 캐시에 반영되므로 정리
+          inFlightCreatesRef.current.delete(tempKey);
+        }
+      }
+
+      return dedupeRecordsById([...preserved, ...serverRecords]);
     },
     staleTime: 1 * 60 * 1000, // 1분 캐시
   });
@@ -164,8 +191,9 @@ function Home() {
 
   // 추가 로드
   const loadMore = useEffectEvent(async () => {
-    if (loadingMore || !cursor) return;
+    if (loadingMoreRef.current || !cursor) return;
 
+    loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
       const response = await api.getRecords({ limit: PAGE_SIZE, cursor });
@@ -173,8 +201,10 @@ function Home() {
       if (nextRecords.length > 0) {
         const lastRecord = nextRecords[nextRecords.length - 1];
         setCursor(nextRecords.length === PAGE_SIZE ? `${lastRecord.date}|${lastRecord.id}` : null);
-        // 기존 데이터에 추가
-        queryClient.setQueryData(['records'], (old: RecordWithMeta[] = []) => [...old, ...nextRecords]);
+        // 기존 데이터에 ID 중복 제거 후 추가
+        queryClient.setQueryData(['records'], (old: RecordWithMeta[] = []) =>
+          dedupeRecordsById([...old, ...nextRecords])
+        );
       } else {
         setCursor(null);
       }
@@ -182,12 +212,13 @@ function Home() {
       console.error('Failed to load more records:', error);
       setCursor(null);
     } finally {
+      loadingMoreRef.current = false;
       setLoadingMore(false);
     }
   });
 
   const tryLoadMoreIfNeeded = useEffectEvent(() => {
-    if (!observerTarget.current || loadingMore || !cursor) return;
+    if (!observerTarget.current || loadingMoreRef.current || !cursor) return;
 
     const rect = observerTarget.current.getBoundingClientRect();
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
@@ -222,7 +253,7 @@ function Home() {
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && !loadingMore) {
+        if (entries[0].isIntersecting && !loadingMoreRef.current) {
           void loadMore();
         }
       },
@@ -302,6 +333,8 @@ function Home() {
     const date = getTodayDate();
     const tempId = `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
+    const resolvedCategory = parsed.category || (parsed.amount < 0 ? '식비' : null);
+
     // 낙관적 업데이트를 위한 레코드 객체 (변경이력용)
     const optimisticRecord: RecordWithMeta = {
       id: tempId,
@@ -309,17 +342,19 @@ function Home() {
       amount: parsed.amount,
       memo: parsed.memo || '',
       method: parsed.method || null,
-      category: parsed.category || null,
+      category: resolvedCategory,
       created: new Date().toISOString(),
     };
 
-    // 초기 로딩 중이면 낙관적 업데이트를 임시 저장, 아니면 즉시 반영
-    if (isPending) {
-      pendingOptimisticRecords.current.push({ ...optimisticRecord, _isSaving: true });
-    } else {
-      queryClient.setQueryData(['records'], (old: RecordWithMeta[] = []) => {
-        return [{ ...optimisticRecord, _isSaving: true }, ...old];
-      });
+    const savingRecord: RecordWithMeta = { ...optimisticRecord, _isSaving: true };
+    inFlightCreatesRef.current.set(tempId, savingRecord);
+
+    // 캐시가 이미 있으면 진행 중이던 백그라운드 재조회를 취소해 낙관적 항목이 덮어써지지 않게 함
+    if (queryClient.getQueryData<RecordWithMeta[]>(['records']) !== undefined) {
+      await queryClient.cancelQueries({ queryKey: ['records'] });
+      queryClient.setQueryData<RecordWithMeta[]>(['records'], (old = []) =>
+        dedupeRecordsById([savingRecord, ...old])
+      );
     }
 
     try {
@@ -330,46 +365,56 @@ function Home() {
         historyAfterSnapshot: toSnapshot(optimisticRecord),
       });
 
-      if (templateUseId) {
-        try {
-          await api.markTemplateUsed(templateUseId);
-          await queryClient.invalidateQueries({ queryKey: ['templates'] });
-        } catch (templateError) {
-          console.error('Failed to mark template used:', templateError);
+      // 온라인 상태에서 실제 ID를 받은 경우 즉시 완료 반영 (stale isPending 클로저 대신 최신 캐시 상태 기준)
+      if (result.createdId) {
+        const completedRecord: RecordWithMeta = {
+          ...optimisticRecord,
+          id: result.createdId,
+          _isSaving: false,
+        };
+        const hasCache = queryClient.getQueryData<RecordWithMeta[]>(['records']) !== undefined;
+        if (hasCache) {
+          inFlightCreatesRef.current.delete(tempId);
+          queryClient.setQueryData<RecordWithMeta[]>(['records'], (old = []) => {
+            const hasTemp = old.some((r) => r.id === tempId);
+            const updated = hasTemp
+              ? old.map((r) => (r.id === tempId ? completedRecord : r))
+              : [completedRecord, ...old];
+            return dedupeRecordsById(updated);
+          });
+        } else {
+          // 초기 로딩이 아직 진행 중이면 완료 상태로 갱신해 queryFn 병합 시 반영 + 중복 제거
+          inFlightCreatesRef.current.set(tempId, completedRecord);
         }
+      } else if (result.queued) {
+        inFlightCreatesRef.current.delete(tempId);
+        if (queryClient.getQueryData<RecordWithMeta[]>(['records']) !== undefined) {
+          queryClient.setQueryData<RecordWithMeta[]>(['records'], (old = []) =>
+            old.map((r) => (r.id === tempId ? { ...r, _isSaving: false } : r))
+          );
+        }
+      }
+
+      // 템플릿 사용 카운트는 기록 완료 UI를 막지 않도록 백그라운드에서 반영
+      if (templateUseId) {
+        void (async () => {
+          try {
+            await api.markTemplateUsed(templateUseId);
+            await queryClient.invalidateQueries({ queryKey: ['templates'] });
+          } catch (templateError) {
+            console.error('Failed to mark template used:', templateError);
+          }
+        })();
       }
 
       if (result.queued) {
         await showAlert('오프라인 상태입니다. 동기화 대기열에 추가되었습니다.');
       }
-
-      // 온라인 상태에서 실제 ID를 받은 경우 처리
-      if (result.createdId) {
-        const completedRecord = { ...optimisticRecord, id: result.createdId, _isSaving: false };
-        if (isPending) {
-          // 초기 로딩 중이면 임시 저장된 레코드 업데이트
-          const idx = pendingOptimisticRecords.current.findIndex(r => r.id === tempId);
-          if (idx !== -1) {
-            pendingOptimisticRecords.current[idx] = completedRecord;
-          }
-        } else {
-          // 즉시 반영
-          queryClient.setQueryData(['records'], (old: RecordWithMeta[] = []) => {
-            return old.map(r =>
-              r.id === tempId ? completedRecord : r
-            );
-          });
-        }
-      }
-
-      // 초기 로딩 중이었거나 오프라인 상태였으면 갱신
-      if (isPending || result.queued) {
-        await queryClient.invalidateQueries({ queryKey: ['records'] });
-      }
     } catch (error) {
       console.error('Failed to create record:', error);
       await showAlert('기록 저장에 실패했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'));
-      // 실패 시 목록에서 제거
+      // 실패 시 진행 중 추적 및 목록에서 제거
+      inFlightCreatesRef.current.delete(tempId);
       queryClient.setQueryData(['records'], (old: Record[] = []) => {
         return old.filter(r => r.id !== tempId);
       });
@@ -378,21 +423,18 @@ function Home() {
 
   const handleUpdate = async (id: string, parsed: Partial<ParsedInput>, date: string) => {
     captureScrollAnchor();
+    await queryClient.cancelQueries({ queryKey: ['records'] });
     const currentRecords = queryClient.getQueryData<RecordWithMeta[]>(['records']);
     const targetRecord = currentRecords?.find((record) => record.id === id);
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
 
-    // 원본 레코드 저장 (롤백용)
-    queryClient.setQueryData(['records'], (old: RecordWithMeta[] = []) => {
-      return old.map(r => r.id === id ? { ...r, _original: { ...r }, _isSaving: true } : r);
-    });
-
-    // 낙관적 업데이트: 즉시 반영
+    // 원본 레코드 저장 (롤백용) + 낙관적 업데이트 즉시 반영
     queryClient.setQueryData(['records'], (old: RecordWithMeta[] = []) => {
       return old.map(r => {
         if (r.id === id) {
           return {
             ...r,
+            _original: { ...r },
             amount: parsed.amount !== undefined ? parsed.amount : r.amount,
             memo: parsed.memo !== undefined ? (parsed.memo || '') : r.memo,
             method: parsed.method !== undefined ? parsed.method : r.method,
@@ -430,6 +472,7 @@ function Home() {
   };
 
   const handleDelete = async (id: string) => {
+    await queryClient.cancelQueries({ queryKey: ['records'] });
     const currentRecords = queryClient.getQueryData<RecordWithMeta[]>(['records']);
     const targetRecord = currentRecords?.find((record) => record.id === id);
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
@@ -735,7 +778,7 @@ function Home() {
                       return (
                         <RecordListItem
                           key={record.id}
-                          data-record-id={record.id}
+                          dataRecordId={record.id}
                           record={record}
                           onClick={handleRecordClick}
                           variant="home"
@@ -763,7 +806,7 @@ function Home() {
         </section>
       </main>
 
-      <RefreshFab isRefreshing={isRefreshing} onRefresh={() => void handleManualRefresh()} />
+      <RefreshFab isRefreshing={isRefreshing || (isFetching && !isPending)} onRefresh={() => void handleManualRefresh()} />
     </div>
   );
 }

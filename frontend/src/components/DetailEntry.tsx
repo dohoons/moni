@@ -7,7 +7,7 @@ import { showAlert, showConfirm } from '../services/message-dialog';
 import type { Template } from '../services/api';
 import ModalShell from './ModalShell';
 import DialogSelect from './DialogSelect';
-import { getTodayDate } from '../lib/date';
+import { getTodayDate, isValidDateString } from '../lib/date';
 
 export interface Record {
   id: string;
@@ -162,7 +162,10 @@ function DetailEntryInner({
     void handleSubmit();
   };
 
-  const numAmount = parseInt(amount) || 0;
+  const trimmedAmount = amount.trim();
+  const parsedNumber = Number(trimmedAmount);
+  const isValidAmount = trimmedAmount.length > 0 && Number.isInteger(parsedNumber) && parsedNumber > 0;
+  const numAmount = isValidAmount ? parsedNumber : 0;
   const parsedAmount = isIncome ? numAmount : -numAmount;
   const parsedMemo = memo.trim() || null;
   const parsedMethod = method || null;
@@ -178,8 +181,13 @@ function DetailEntryInner({
     date === editRecord.date;
 
   const handleSubmit = async () => {
-    if (numAmount === 0) {
-      await showAlert('금액을 입력해주세요.');
+    if (!isValidAmount) {
+      await showAlert('0보다 큰 올바른 금액을 입력해주세요.');
+      return;
+    }
+
+    if (isEditMode && !isValidDateString(date)) {
+      await showAlert('올바른 날짜(YYYYMMDD)를 입력해주세요.');
       return;
     }
 
@@ -272,7 +280,7 @@ function DetailEntryInner({
           </div>
         </div>
 
-        <form onSubmit={handleFormSubmit} className="flex min-h-0 flex-1 flex-col">
+        <form onSubmit={handleFormSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
           {/* Form */}
           <div className="space-y-4 overflow-y-auto px-6 py-4">
             {/* 날짜 (편집 모드에서만 표시) */}
@@ -343,6 +351,8 @@ function DetailEntryInner({
               <input
                 id="amount"
                 type="number"
+                inputMode="numeric"
+                min="1"
                 value={amount}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setAmount(e.target.value)}
                 placeholder="0"

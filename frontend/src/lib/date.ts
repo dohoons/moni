@@ -41,6 +41,24 @@ export function getMonthRange(year: number, month: number): { startDate: string;
   };
 }
 
+// YYYY-MM-DD 형식과 실제 달력 존재 여부 검증
+export function isValidDateString(dateString: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString);
+  if (!match) return false;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+
+  const date = new Date(year, month - 1, day);
+  return (
+    date.getFullYear() === year &&
+    date.getMonth() === month - 1 &&
+    date.getDate() === day
+  );
+}
+
 // 날짜 포맷 함수 (1월 15일 같은 형식)
 export function formatDate(dateString: string): string {
   const date = new Date(dateString);

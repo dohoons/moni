@@ -76,6 +76,9 @@ function TemplateSaveModal({ isOpen, input, onClose, onAfterClose }: TemplateSav
       await queryClient.invalidateQueries({ queryKey: ['templates'] });
       await showAlert('템플릿으로 저장했습니다.');
       onClose();
+    } catch (error) {
+      console.error('Failed to save template:', error);
+      await showAlert('템플릿 저장에 실패했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'));
     } finally {
       setIsSubmitting(false);
     }
