@@ -106,6 +106,16 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export interface ActiveSession {
+  id: string;
+  isCurrent: boolean;
+  deviceLabel: string;
+  ipHint: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+}
+
 function buildQuery(params: Record<string, string | number | undefined | null>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -307,5 +317,23 @@ export const api = {
     if (format === 'templates-csv') return '/api/export/csv?target=templates';
     if (format === 'sql') return '/api/export/sql';
     return '/api/export/csv';
+  },
+
+  // Active device sessions (browser session only)
+  getSessions: async () => {
+    return request<ActiveSession[]>('/api/auth/sessions');
+  },
+
+  revokeSession: async (id: string) => {
+    return request<{ id: string; revokedCurrent: boolean }>(
+      `/api/auth/sessions/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  revokeOtherSessions: async () => {
+    return request<{ revokedCount: number }>('/api/auth/sessions/revoke-others', {
+      method: 'POST',
+    });
   },
 };

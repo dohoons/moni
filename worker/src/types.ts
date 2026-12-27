@@ -69,6 +69,9 @@ export interface SessionRow {
   expires_at: number;
   created_at: number;
   last_seen_at: number;
+  user_agent: string;
+  device_label: string;
+  ip_hint: string;
 }
 
 export interface ApiTokenRow {

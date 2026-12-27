@@ -1,8 +1,10 @@
 import { useState, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import ModalShell from './ModalShell';
+import { useAuth } from '../contexts/AuthContext';
 import {
   api,
+  type ActiveSession,
   type ApiRecord,
   type ApiTokenMeta,
   type AuditLogEntry,
@@ -18,7 +20,7 @@ interface SettingsModalProps {
   onDataImported?: () => Promise<void> | void;
 }
 
-type SettingsTab = 'data' | 'audit' | 'tokens';
+type SettingsTab = 'data' | 'audit' | 'sessions' | 'tokens';
 type AuditFilter = 'all' | 'pat' | 'session';
 
 const SCOPE_OPTIONS: Array<{
@@ -26,8 +28,8 @@ const SCOPE_OPTIONS: Array<{
   label: string;
   desc: string;
 }> = [
-  { value: 'read', label: '조회 전용 (read)', desc: '기록·통계·백업 조회 (피클/AI 분석용)' },
-  { value: 'append', label: '추가 전용 (append)', desc: '새 기록 등록만 가능 (아이폰 단축어/애플페이용)' },
+  { value: 'read', label: '조회 전용 (read)', desc: '기록·통계·백업 조회 (AI 에이전트/지출 분석용)' },
+  { value: 'append', label: '추가 전용 (append)', desc: '새 기록 등록만 가능 (아이폰 단축어/결제 자동 기입용)' },
   { value: 'write', label: '전체 권한 (write)', desc: '조회·등록·수정·삭제 모두 허용 (모든 변경 자동 기록)' },
 ];
 
@@ -75,8 +77,31 @@ function summarizeRecord(rec: ApiRecord | null): string {
   return parts.filter(Boolean).join(' · ');
 }
 
+function renderDeviceIcon(deviceLabel: string) {
+  if (/iPhone|Android/i.test(deviceLabel)) {
+    return (
+      <svg className="h-4 w-4 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+      </svg>
+    );
+  }
+  if (/iPad/i.test(deviceLabel)) {
+    return (
+      <svg className="h-4 w-4 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 18h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="h-4 w-4 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+    </svg>
+  );
+}
+
 function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: SettingsModalProps) {
   const queryClient = useQueryClient();
+  const { logout } = useAuth();
   const [activeTab, setActiveTab] = useState<SettingsTab>('data');
 
   // Google Sheets backup state
@@ -90,6 +115,10 @@ function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: Settin
   // Audit filter & restore state
   const [auditFilter, setAuditFilter] = useState<AuditFilter>('all');
   const [restoringAuditId, setRestoringAuditId] = useState<string | null>(null);
+
+  // Active sessions state
+  const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
+  const [isRevokingOthers, setIsRevokingOthers] = useState(false);
 
   // PAT creation state
   const [tokenName, setTokenName] = useState('');
@@ -125,6 +154,19 @@ function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: Settin
       return res.data || [];
     },
     enabled: isOpen && activeTab === 'audit',
+  });
+
+  const {
+    data: sessions = [],
+    isLoading: isSessionsLoading,
+    refetch: refetchSessions,
+  } = useQuery<ActiveSession[]>({
+    queryKey: ['auth-sessions'],
+    queryFn: async () => {
+      const res = await api.getSessions();
+      return res.data || [];
+    },
+    enabled: isOpen && activeTab === 'sessions',
   });
 
   const {
@@ -261,6 +303,60 @@ function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: Settin
     }
   };
 
+  const handleRevokeSession = async (session: ActiveSession) => {
+    const prompt = session.isCurrent
+      ? '현재 사용 중인 기기에서 로그아웃하시겠습니까?'
+      : `'${session.deviceLabel}' 기기를 원격 로그아웃하시겠습니까?`;
+    if (!(await showConfirm(prompt))) {
+      return;
+    }
+
+    setRevokingSessionId(session.id);
+    try {
+      const res = await api.revokeSession(session.id);
+      if (res.data?.revokedCurrent || session.isCurrent) {
+        onClose();
+        await logout();
+        return;
+      }
+      await refetchSessions();
+    } catch (err) {
+      await showAlert(
+        '세션 로그아웃에 실패했습니다: ' + (err instanceof Error ? err.message : '알 수 없는 오류')
+      );
+    } finally {
+      setRevokingSessionId(null);
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    const otherCount = sessions.filter((s) => !s.isCurrent).length;
+    if (otherCount === 0 || isRevokingOthers) return;
+
+    if (
+      !(await showConfirm(
+        `현재 기기를 제외한 다른 ${otherCount}개 기기를 모두 원격 로그아웃하시겠습니까?`
+      ))
+    ) {
+      return;
+    }
+
+    setIsRevokingOthers(true);
+    try {
+      const res = await api.revokeOtherSessions();
+      await refetchSessions();
+      await showAlert(`다른 기기 ${res.data?.revokedCount ?? otherCount}개를 로그아웃했습니다.`);
+    } catch (err) {
+      await showAlert(
+        '일괄 로그아웃에 실패했습니다: ' + (err instanceof Error ? err.message : '알 수 없는 오류')
+      );
+    } finally {
+      setIsRevokingOthers(false);
+    }
+  };
+
+  const otherSessionCount = sessions.filter((s) => !s.isCurrent).length;
+
   return (
     <ModalShell
       open={isOpen}
@@ -273,8 +369,8 @@ function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: Settin
       <ModalShell.SheetHandle />
       <ModalShell.Header className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900">데이터 · 백업 · API 설정</h2>
-          <p className="text-xs text-gray-500">Google Sheets 자동 백업, 서버 변경 이력 복구, PAT 관리</p>
+          <h2 className="text-lg font-semibold text-gray-900">데이터 · 보안 · API 설정</h2>
+          <p className="text-xs text-gray-500">백업·복원, 변경 이력, 로그인 기기 및 PAT 관리</p>
         </div>
         <button
           onClick={onClose}
@@ -288,11 +384,11 @@ function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: Settin
       </ModalShell.Header>
 
       {/* Tabs */}
-      <div className="flex border-b border-gray-200 px-4 sm:px-6">
+      <div className="flex overflow-x-auto border-b border-gray-200 px-4 sm:px-6">
         <button
           type="button"
           onClick={() => setActiveTab('data')}
-          className={`border-b-2 px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
+          className={`shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
             activeTab === 'data'
               ? 'border-blue-600 text-blue-600'
               : 'border-transparent text-gray-500 hover:text-gray-700'
@@ -303,7 +399,7 @@ function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: Settin
         <button
           type="button"
           onClick={() => setActiveTab('audit')}
-          className={`border-b-2 px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
+          className={`shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
             activeTab === 'audit'
               ? 'border-blue-600 text-blue-600'
               : 'border-transparent text-gray-500 hover:text-gray-700'
@@ -313,8 +409,19 @@ function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: Settin
         </button>
         <button
           type="button"
+          onClick={() => setActiveTab('sessions')}
+          className={`shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
+            activeTab === 'sessions'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-gray-500 hover:text-gray-700'
+          }`}
+        >
+          기기 · 세션
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveTab('tokens')}
-          className={`border-b-2 px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
+          className={`shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
             activeTab === 'tokens'
               ? 'border-blue-600 text-blue-600'
               : 'border-transparent text-gray-500 hover:text-gray-700'
@@ -553,13 +660,96 @@ function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: Settin
           </section>
         )}
 
+        {activeTab === 'sessions' && (
+          <section className="space-y-4">
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-gray-200 bg-gray-50/70 p-3.5">
+              <div>
+                <h3 className="text-sm font-semibold text-gray-900">로그인된 기기 ({sessions.length})</h3>
+                <p className="mt-0.5 text-xs text-gray-500">
+                  180일 슬라이딩 세션이 자동 연장됩니다. 모르는 기기나 분실한 기기는 즉시 원격 로그아웃할 수 있습니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refetchSessions()}
+                className="shrink-0 rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+              >
+                새로고침
+              </button>
+            </div>
+
+            {otherSessionCount > 0 && (
+              <button
+                type="button"
+                disabled={isRevokingOthers}
+                onClick={() => void handleRevokeOtherSessions()}
+                className="w-full rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-medium text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50"
+              >
+                {isRevokingOthers
+                  ? '다른 기기 로그아웃 중...'
+                  : `현재 기기 외 다른 기기 모두 로그아웃 (${otherSessionCount}대)`}
+              </button>
+            )}
+
+            {isSessionsLoading ? (
+              <p className="py-6 text-center text-xs text-gray-400">기기 목록을 불러오는 중...</p>
+            ) : sessions.length === 0 ? (
+              <p className="py-6 text-center text-xs text-gray-400">활성 세션이 없습니다.</p>
+            ) : (
+              <div className="space-y-2">
+                {sessions.map((session) => (
+                  <div
+                    key={session.id}
+                    className={`flex items-start justify-between gap-3 rounded-xl border p-3.5 ${
+                      session.isCurrent
+                        ? 'border-blue-200 bg-blue-50/40'
+                        : 'border-gray-200 bg-white'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {renderDeviceIcon(session.deviceLabel)}
+                        <span className="truncate text-sm font-semibold text-gray-900">
+                          {session.deviceLabel}
+                        </span>
+                        {session.isCurrent && (
+                          <span className="rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-medium text-green-700">
+                            현재 기기
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 space-y-0.5 text-[11px] text-gray-500">
+                        <div>
+                          최근 활동: {formatDateTime(session.lastSeenAt)}
+                          {session.ipHint ? ` · ${session.ipHint}` : ''}
+                        </div>
+                        <div>
+                          최초 로그인: {formatDate(session.createdAt)} · 만료 예정: {formatDate(session.expiresAt)}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={revokingSessionId === session.id}
+                      onClick={() => void handleRevokeSession(session)}
+                      className="shrink-0 rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+                    >
+                      {revokingSessionId === session.id ? '처리 중...' : '로그아웃'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
         {activeTab === 'tokens' && (
           <>
             <form onSubmit={(e) => void handleCreateToken(e)} className="space-y-3">
               <div>
                 <h3 className="text-sm font-semibold text-gray-900">새 PAT 발급</h3>
                 <p className="text-xs text-gray-500">
-                  피클, 안티그래비티, 아이폰 단축어 등 자동화 도구에서{' '}
+                  AI 에이전트, 아이폰 단축어 등 자동화 도구에서{' '}
                   <code className="rounded bg-gray-100 px-1 py-0.5 text-[11px]">Authorization: Bearer</code>로
                   호출할 수 있습니다.
                 </p>
