@@ -2,10 +2,12 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import type { ApiTokenRow, AppEnv, AuthPrincipal, SessionRow, TokenScope } from '../types';
 import { hmacSign, hmacVerify, sha256Hex } from '../lib/crypto';
+import { extractClientMetadata } from '../lib/device';
 
 export const SESSION_COOKIE_NAME = 'moni_session';
 export const SESSION_TTL_MS = 180 * 24 * 60 * 60 * 1000; // 180 days
 const SESSION_RENEW_INTERVAL_MS = 24 * 60 * 60 * 1000; // Sliding renewal once per day
+const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000; // Update last_seen_at / device metadata every 5 min
 
 export function isSecureRequest(c: Context<AppEnv>): boolean {
   const url = new URL(c.req.url);
@@ -93,7 +95,7 @@ async function authenticateWithSessionCookie(c: Context<AppEnv>): Promise<AuthPr
   const db = c.get('db');
   const now = Date.now();
   const row = await db.queryFirst<SessionRow>(
-    `SELECT id, email, name, picture, expires_at, created_at, last_seen_at
+    `SELECT id, email, name, picture, expires_at, created_at, last_seen_at, user_agent, device_label, ip_hint
      FROM sessions
      WHERE id = ?`,
     [sessionId]
@@ -111,13 +113,25 @@ async function authenticateWithSessionCookie(c: Context<AppEnv>): Promise<AuthPr
 
   if (now - row.last_seen_at > SESSION_RENEW_INTERVAL_MS) {
     const nextExpiry = now + SESSION_TTL_MS;
+    const meta = extractClientMetadata(c);
     await issueSessionCookie(c, sessionId);
     c.executionCtx.waitUntil(
-      db.execute('UPDATE sessions SET expires_at = ?, last_seen_at = ? WHERE id = ?', [
-        nextExpiry,
-        now,
-        sessionId,
-      ])
+      db.execute(
+        `UPDATE sessions
+         SET expires_at = ?, last_seen_at = ?, user_agent = ?, device_label = ?, ip_hint = ?
+         WHERE id = ?`,
+        [nextExpiry, now, meta.userAgent, meta.deviceLabel, meta.ipHint, sessionId]
+      )
+    );
+  } else if (!row.device_label || now - row.last_seen_at > SESSION_TOUCH_INTERVAL_MS) {
+    const meta = extractClientMetadata(c);
+    c.executionCtx.waitUntil(
+      db.execute(
+        `UPDATE sessions
+         SET last_seen_at = ?, user_agent = ?, device_label = ?, ip_hint = ?
+         WHERE id = ?`,
+        [now, meta.userAgent, meta.deviceLabel, meta.ipHint, sessionId]
+      )
     );
   }
 

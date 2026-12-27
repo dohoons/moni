@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import type { AppEnv } from '../types';
-import { hmacSign, hmacVerify, randomBase64Url, sha256Base64Url } from '../lib/crypto';
+import type { AppEnv, SessionRow } from '../types';
+import { hmacSign, hmacVerify, randomBase64Url, sha256Base64Url, sha256Hex } from '../lib/crypto';
+import { extractClientMetadata } from '../lib/device';
 import {
   isSecureRequest,
   issueSessionCookie,
@@ -191,10 +192,11 @@ authRoutes.get('/callback', async (c) => {
   const sessionId = randomBase64Url(32);
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
+  const meta = extractClientMetadata(c);
 
   await db.execute(
-    `INSERT INTO sessions (id, email, name, picture, expires_at, created_at, last_seen_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sessions (id, email, name, picture, expires_at, created_at, last_seen_at, user_agent, device_label, ip_hint)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       sessionId,
       userInfo.email || email,
@@ -203,6 +205,9 @@ authRoutes.get('/callback', async (c) => {
       expiresAt,
       now,
       now,
+      meta.userAgent,
+      meta.deviceLabel,
+      meta.ipHint,
     ]
   );
 
@@ -211,6 +216,107 @@ authRoutes.get('/callback', async (c) => {
 
   await issueSessionCookie(c, sessionId);
   return c.redirect(`${origin}/`, 302);
+});
+
+async function sessionPublicId(rawSessionId: string): Promise<string> {
+  return (await sha256Hex(rawSessionId)).slice(0, 24);
+}
+
+/**
+ * GET /api/auth/sessions
+ * Browser session only: lists all active signed-in devices with opaque IDs (never raw cookie tokens).
+ */
+authRoutes.get('/sessions', requireAuth, requireSessionOnly, async (c) => {
+  const auth = c.get('auth');
+  const db = c.get('db');
+  const now = Date.now();
+
+  const rows = await db.queryAll<SessionRow>(
+    `SELECT id, email, name, picture, expires_at, created_at, last_seen_at, user_agent, device_label, ip_hint
+     FROM sessions
+     WHERE expires_at > ?
+     ORDER BY last_seen_at DESC`,
+    [now]
+  );
+
+  const mapped = await Promise.all(
+    rows.map(async (row) => {
+      const isCurrent = Boolean(auth.sessionId && row.id === auth.sessionId);
+      const fallbackMeta = isCurrent && !row.device_label ? extractClientMetadata(c) : null;
+      return {
+        id: await sessionPublicId(row.id),
+        isCurrent,
+        deviceLabel: row.device_label || fallbackMeta?.deviceLabel || '알 수 없는 기기',
+        ipHint: row.ip_hint || fallbackMeta?.ipHint || '',
+        createdAt: new Date(row.created_at).toISOString(),
+        lastSeenAt: new Date(row.last_seen_at).toISOString(),
+        expiresAt: new Date(row.expires_at).toISOString(),
+      };
+    })
+  );
+
+  // Always show current device first
+  mapped.sort((a, b) => {
+    if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+    return b.lastSeenAt.localeCompare(a.lastSeenAt);
+  });
+
+  return c.json({
+    success: true,
+    data: mapped,
+  });
+});
+
+/**
+ * POST /api/auth/sessions/revoke-others
+ * Browser session only: remotely logs out all devices except the current session.
+ */
+authRoutes.post('/sessions/revoke-others', requireAuth, requireSessionOnly, async (c) => {
+  const auth = c.get('auth');
+  const db = c.get('db');
+  if (!auth.sessionId) {
+    return c.json({ success: false, error: 'Current session not found' }, 400);
+  }
+
+  const res = await db.execute('DELETE FROM sessions WHERE id != ?', [auth.sessionId]);
+  return c.json({
+    success: true,
+    data: { revokedCount: res.changes },
+  });
+});
+
+/**
+ * DELETE /api/auth/sessions/:id
+ * Browser session only: revokes a specific device session by its opaque public ID.
+ */
+authRoutes.delete('/sessions/:id', requireAuth, requireSessionOnly, async (c) => {
+  const targetPublicId = c.req.param('id');
+  const auth = c.get('auth');
+  const db = c.get('db');
+
+  const rows = await db.queryAll<{ id: string }>('SELECT id FROM sessions');
+  let matchedRawId: string | null = null;
+  for (const row of rows) {
+    if ((await sessionPublicId(row.id)) === targetPublicId) {
+      matchedRawId = row.id;
+      break;
+    }
+  }
+
+  if (!matchedRawId) {
+    return c.json({ success: false, error: 'Session not found' }, 404);
+  }
+
+  await db.execute('DELETE FROM sessions WHERE id = ?', [matchedRawId]);
+  const revokedCurrent = Boolean(auth.sessionId && matchedRawId === auth.sessionId);
+  if (revokedCurrent) {
+    deleteCookie(c, SESSION_COOKIE_NAME, { path: '/' });
+  }
+
+  return c.json({
+    success: true,
+    data: { id: targetPublicId, revokedCurrent },
+  });
 });
 
 authRoutes.post('/logout', requireAuth, requireSessionOnly, async (c) => {
@@ -237,11 +343,12 @@ authRoutes.post('/dev-login', async (c) => {
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
   const email = c.env.ALLOWED_EMAIL || 'dev@localhost';
+  const meta = extractClientMetadata(c);
 
   await db.execute(
-    `INSERT INTO sessions (id, email, name, picture, expires_at, created_at, last_seen_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [sessionId, email, 'Local Dev', '', expiresAt, now, now]
+    `INSERT INTO sessions (id, email, name, picture, expires_at, created_at, last_seen_at, user_agent, device_label, ip_hint)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [sessionId, email, 'Local Dev', '', expiresAt, now, now, meta.userAgent, meta.deviceLabel, meta.ipHint]
   );
 
   await issueSessionCookie(c, sessionId);
