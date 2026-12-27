@@ -39,9 +39,6 @@ export function setCachedUser(user: AuthUser | null): void {
 
 export function clearLocalAuth(): void {
   localStorage.removeItem(USER_STORAGE_KEY);
-  // 이전 GAS/GSI 버전에서 남아있을 수 있는 키 정리
-  localStorage.removeItem('google_access_token');
-  localStorage.removeItem('google_token_expiry');
 }
 
 export function clearOfflineData(): void {

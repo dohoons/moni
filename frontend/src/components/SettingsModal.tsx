@@ -298,7 +298,7 @@ function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: Settin
               : 'border-transparent text-gray-500 hover:text-gray-700'
           }`}
         >
-          백업 · 이전
+          백업 · 복원
         </button>
         <button
           type="button"
@@ -417,9 +417,9 @@ function SettingsModal({ isOpen, onClose, onAfterClose, onDataImported }: Settin
             {/* CSV Import */}
             <section className="space-y-3 border-t border-gray-100 pt-5">
               <div>
-                <h3 className="text-sm font-semibold text-gray-900">기존 Google Sheets CSV 가져오기</h3>
+                <h3 className="text-sm font-semibold text-gray-900">CSV 백업 복원 · 가져오기</h3>
                 <p className="text-xs text-gray-500">
-                  구글 시트에서 다운로드한 Data / Templates CSV를 그대로 가져옵니다. (동일 ID는 중복 없이 갱신)
+                  내보낸 CSV 또는 백업 시트에서 다운로드한 Data / Templates CSV를 불러옵니다. (동일 ID는 중복 없이 갱신)
                 </p>
               </div>
 
