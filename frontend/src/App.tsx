@@ -51,14 +51,14 @@ function AppContent() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <OverlayProvider>
-        <Router basename={routerBase}>
-          <AuthProvider>
+      <Router basename={routerBase}>
+        <AuthProvider>
+          <OverlayProvider>
             <MessageDialogProvider />
             <AppContent />
-          </AuthProvider>
-        </Router>
-      </OverlayProvider>
+          </OverlayProvider>
+        </AuthProvider>
+      </Router>
     </QueryClientProvider>
   );
 }
