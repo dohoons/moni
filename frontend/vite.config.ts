@@ -3,24 +3,25 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import tailwindcss from '@tailwindcss/vite'
 
+const rawBase = process.env.VITE_BASE_PATH || '/'
+const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`
+
 // https://vite.dev/config/
 export default defineConfig({
-  base: '/moni/',
-  plugins: [
-    {
-      name: 'moni-trailing-slash-redirect',
-      configureServer(server) {
-        server.middlewares.use((req, res, next) => {
-          if (req.url === '/moni') {
-            res.statusCode = 302;
-            res.setHeader('Location', '/moni/');
-            res.end();
-            return;
-          }
-          next();
-        });
+  base: normalizedBase,
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8787',
+        changeOrigin: false,
+      },
+      '/openapi.json': {
+        target: 'http://127.0.0.1:8787',
+        changeOrigin: false,
       },
     },
+  },
+  plugins: [
     tailwindcss(),
     react(),
     VitePWA({
@@ -32,25 +33,28 @@ export default defineConfig({
         theme_color: '#1a73e8',
         background_color: '#ffffff',
         display: 'standalone',
-        start_url: '/moni/',
+        start_url: normalizedBase,
+        scope: normalizedBase,
         icons: [
           {
-            src: '/moni/icon-192.png',
+            src: `${normalizedBase}icon-192.png`,
             sizes: '192x192',
             type: 'image/png',
-            purpose: 'any maskable'
+            purpose: 'any maskable',
           },
           {
-            src: '/moni/icon-512.png',
+            src: `${normalizedBase}icon-512.png`,
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable'
-          }
-        ]
+            purpose: 'any maskable',
+          },
+        ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg}']
-      }
-    })
+        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        // Ensure OAuth redirects, API calls, and file exports bypass SW navigation fallback
+        navigateFallbackDenylist: [/^\/api\//, /^\/openapi\.json$/],
+      },
+    }),
   ],
 })

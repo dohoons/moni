@@ -24,3 +24,8 @@ creds.json
 # Local config & temporary files
 **.local*
 .history/
+.dev.vars
+.wrangler/
+node_modules/
+seed*.sql
+

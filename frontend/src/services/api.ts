@@ -1,40 +1,11 @@
-import { forceRefreshAccessToken, getAccessToken } from './google-oauth';
 import type { ParsedInput } from '../lib/parser';
 import type { PaymentMethod } from '../constants';
 import { getTodayDate } from '../lib/date';
 
-const GAS_WEB_APP_URL = import.meta.env.VITE_GAS_WEB_APP_URL;
-
-interface ApiResponse<T = unknown> {
+export interface ApiResponse<T = unknown> {
   success: boolean;
   data?: T;
   error?: string;
-}
-
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function parseApiResponse(value: unknown): ApiResponse<unknown> | null {
-  if (!isObjectRecord(value)) {
-    return null;
-  }
-
-  const success = value.success;
-  if (typeof success !== 'boolean') {
-    return null;
-  }
-
-  const error = value.error;
-  if (error !== undefined && typeof error !== 'string') {
-    return null;
-  }
-
-  return {
-    success,
-    data: value.data,
-    error,
-  };
 }
 
 export interface ApiRecord {
@@ -88,123 +59,152 @@ export interface TemplateDraft {
   category: string | null;
 }
 
-/**
- * GAS Web App은 CORS preflight를 처리하지 못하므로,
- * text/plain Content-Type으로 Simple Request를 만듭니다.
- *
- * Google OAuth Access Token을 포함하여 요청 전송
- */
-async function request<T = unknown>(
-  path: string,
-  data?: unknown,
-  allowAuthRetry = true,
-  signal?: AbortSignal
-): Promise<ApiResponse<T>> {
-  // Google Access Token 획득
-  const accessToken = await getAccessToken();
+export type TokenScope = 'read' | 'append' | 'write';
 
-  // payload에 path, access_token, body 포함
-  const payload: {
-    path: string;
-    access_token: string;
+export interface ApiTokenMeta {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  scopes: TokenScope[];
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface CreateTokenResult {
+  token: string;
+  meta: ApiTokenMeta;
+}
+
+export interface ImportCsvResult {
+  target: 'records' | 'templates';
+  imported: number;
+  skipped: number;
+  total: number;
+}
+
+export interface SheetsBackupStatus {
+  configured: boolean;
+  schedule: string;
+  lastBackupAt: string | null;
+  lastTrigger: 'cron' | 'manual' | null;
+  lastResult: 'success' | 'skipped' | 'error' | null;
+  recordCount: number;
+  templateCount: number;
+  message: string | null;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  recordId: string;
+  action: 'create' | 'update' | 'delete' | 'restore';
+  actorType: 'session' | 'pat' | 'import';
+  actorName: string;
+  before: ApiRecord | null;
+  after: ApiRecord | null;
+  createdAt: string;
+}
+
+function buildQuery(params: Record<string, string | number | undefined | null>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      search.set(key, String(value));
+    }
+  }
+  const qs = search.toString();
+  return qs ? `?${qs}` : '';
+}
+
+async function request<T = unknown>(
+  url: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
     body?: unknown;
-  } = {
-    path,
-    access_token: accessToken,
+    signal?: AbortSignal;
+  } = {}
+): Promise<ApiResponse<T>> {
+  const { method = 'GET', body, signal } = options;
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
   };
-  if (data !== undefined) {
-    payload.body = data;
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
   }
 
-  const response = await fetch(GAS_WEB_APP_URL, {
-    method: 'POST',
-    mode: 'cors',
-    redirect: 'follow',
+  const response = await fetch(url, {
+    method,
+    credentials: 'include',
     signal,
-    headers: {
-      'Content-Type': 'text/plain;charset=utf-8',
-    },
-    body: JSON.stringify(payload),
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  const text = await response.text();
-
-  // HTML 응답인 경우 (에러 페이지 등)
-  if (text.trim().startsWith('<!doctype') || text.trim().startsWith('<html')) {
-    throw new Error('Invalid response');
+  if (response.status === 401) {
+    window.dispatchEvent(new CustomEvent('moni-auth-expired'));
+    throw new Error('Unauthorized: Session expired');
   }
 
-  let parsed: unknown;
+  let parsed: ApiResponse<T>;
   try {
-    parsed = JSON.parse(text);
+    parsed = (await response.json()) as ApiResponse<T>;
   } catch {
-    throw new Error('Invalid response: ' + text.substring(0, 100));
+    throw new Error(`Invalid response (HTTP ${response.status})`);
   }
 
-  const result = parseApiResponse(parsed);
-  if (!result) {
-    throw new Error('Invalid response shape');
+  if (!response.ok || !parsed || !parsed.success) {
+    throw new Error(parsed?.error || `Request failed (HTTP ${response.status})`);
   }
 
-  // success: false인 경우 에러로 처리
-  if (!result.success && result.error) {
-    const isAuthError =
-      result.error.includes('Token verification failed') ||
-      result.error.includes('Unauthorized:') ||
-      result.error.includes('Invalid access token format');
-
-    // iOS Safari/PWA에서 저장된 토큰이 서버에서 무효 처리된 경우가 있어 1회 재발급 후 재시도
-    if (allowAuthRetry && isAuthError) {
-      const refreshed = await forceRefreshAccessToken();
-      if (refreshed) {
-        return request<T>(path, data, false, signal);
-      }
-    }
-
-    throw new Error(result.error);
-  }
-
-  return {
-    success: result.success,
-    data: result.data as T,
-    error: result.error,
-  };
+  return parsed;
 }
 
 export const api = {
   createRecord: async (data: ParsedInput & { id?: string; date?: string }) => {
-    // 지출이고 카테고리가 없으면 기본값 "식비" 설정
     const category = data.category || (data.amount < 0 ? '식비' : '');
-
-    return request<{ id: string }>('/api/record', {
-      ...data,
-      category,
-      date: data.date || getTodayDate(),
+    return request<{ id: string; created: string; updated: string }>('/api/records', {
+      method: 'POST',
+      body: {
+        ...data,
+        category,
+        date: data.date || getTodayDate(),
+      },
     });
   },
 
   updateRecord: async (id: string, data: Partial<ParsedInput> & { date?: string }) => {
-    return request('/api/record/update', {
-      id,
-      ...data,
+    return request<{ id: string; updated: string }>(`/api/records/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: data,
     });
   },
 
   deleteRecord: async (id: string) => {
-    return request('/api/record/delete', { id });
+    return request<{ id: string }>(`/api/records/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
   },
 
   getRecords: async (params?: { startDate?: string; endDate?: string; limit?: number; cursor?: string }) => {
-    return request<ApiRecord[]>('/api/records', params || {});
+    const qs = buildQuery({
+      startDate: params?.startDate,
+      endDate: params?.endDate,
+      limit: params?.limit,
+      cursor: params?.cursor,
+    });
+    return request<ApiRecord[]>(`/api/records${qs}`);
   },
 
   searchRecords: async (params: { q: string; fields?: string[]; limit?: number; cursor?: string }) => {
-    return request<ApiRecord[]>('/api/records/search', {
+    const qs = buildQuery({
       q: params.q,
-      fields: params.fields || ['memo'],
+      fields: (params.fields || ['memo']).join(','),
       limit: params.limit,
       cursor: params.cursor,
     });
+    return request<ApiRecord[]>(`/api/records/search${qs}`);
   },
 
   getTemplates: async () => {
@@ -212,30 +212,100 @@ export const api = {
   },
 
   createTemplate: async (data: TemplateDraft) => {
-    return request<Template>('/api/template', data);
+    return request<Template>('/api/templates', {
+      method: 'POST',
+      body: data,
+    });
   },
 
   updateTemplate: async (id: string, data: Partial<TemplateDraft> & { name?: string }) => {
-    return request<Template>('/api/template/update', { id, ...data });
+    return request<Template>(`/api/templates/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: data,
+    });
   },
 
   deleteTemplate: async (id: string) => {
-    return request<{ id: string }>('/api/template/delete', { id });
+    return request<{ id: string }>(`/api/templates/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
   },
 
   markTemplateUsed: async (id: string) => {
-    return request<{ id: string; useCount: number; lastUsedAt: string; updated: string }>('/api/template/use', { id });
+    return request<{ id: string; useCount: number; lastUsedAt: string; updated: string }>(
+      `/api/templates/${encodeURIComponent(id)}/use`,
+      { method: 'POST' }
+    );
   },
 
   reorderTemplates: async (ids: string[], signal?: AbortSignal) => {
-    return request<{ ids: string[] }>('/api/template/reorder', { ids }, true, signal);
+    return request<{ ids: string[] }>('/api/templates/reorder', {
+      method: 'PUT',
+      body: { ids },
+      signal,
+    });
   },
 
   getStats: async (params?: { year?: number; month?: number }) => {
-    return request<StatsData>('/api/stats', params || {});
+    const qs = buildQuery({
+      year: params?.year,
+      month: params?.month,
+    });
+    return request<StatsData>(`/api/stats${qs}`);
   },
 
-  setup: async () => {
-    return request('/api/setup');
+  getTokens: async () => {
+    return request<ApiTokenMeta[]>('/api/tokens');
+  },
+
+  createToken: async (input: { name: string; scopes: TokenScope[]; expiresInDays?: number | null }) => {
+    return request<CreateTokenResult>('/api/tokens', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  revokeToken: async (id: string) => {
+    return request<{ id: string }>(`/api/tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  getSheetsBackupStatus: async () => {
+    return request<SheetsBackupStatus>('/api/backup/sheets/status');
+  },
+
+  runSheetsBackup: async (force = false) => {
+    return request<SheetsBackupStatus>('/api/backup/sheets', {
+      method: 'POST',
+      body: { force },
+    });
+  },
+
+  getAuditLogs: async (params?: { limit?: number; actorType?: 'pat' | 'session' }) => {
+    const qs = buildQuery({
+      limit: params?.limit,
+      actorType: params?.actorType,
+    });
+    return request<AuditLogEntry[]>(`/api/audit${qs}`);
+  },
+
+  restoreAuditLog: async (auditId: string) => {
+    return request<{ recordId: string; mode: string }>(`/api/audit/${encodeURIComponent(auditId)}/restore`, {
+      method: 'POST',
+    });
+  },
+
+  importCsv: async (target: 'records' | 'templates', csv: string) => {
+    return request<ImportCsvResult>('/api/import/csv', {
+      method: 'POST',
+      body: { target, csv },
+    });
+  },
+
+  getExportUrl: (format: 'csv' | 'templates-csv' | 'sql') => {
+    if (format === 'templates-csv') return '/api/export/csv?target=templates';
+    if (format === 'sql') return '/api/export/sql';
+    return '/api/export/csv';
   },
 };
