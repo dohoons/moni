@@ -1,33 +1,29 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
-import { signInWithGoogle } from '../services/google-oauth';
-import { useAuth } from '../contexts/AuthContext';
+import { useSearchParams } from 'react-router';
+import { startGoogleLogin } from '../services/auth';
+
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  cancelled: 'Google 로그인이 취소되었습니다.',
+  invalid_state: '인증 요청이 올바르지 않습니다. 다시 시도해주세요.',
+  expired_state: '로그인 시간이 만료되었습니다. 다시 시도해주세요.',
+  token_exchange_failed: 'Google 인증 처리 중 오류가 발생했습니다.',
+  userinfo_failed: '사용자 정보를 불러오지 못했습니다.',
+  unauthorized_email: '허용되지 않은 Google 계정입니다.',
+};
 
 function Login() {
-  const navigate = useNavigate();
-  const { setUser } = useAuth();
+  const [searchParams] = useSearchParams();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const handleLogin = async () => {
-    if (loading) {
-      return;
-    }
+  const authErrorCode = searchParams.get('auth_error');
+  const error = authErrorCode
+    ? AUTH_ERROR_MESSAGES[authErrorCode] || '로그인에 실패했습니다.'
+    : null;
 
+  const handleLogin = () => {
+    if (loading) return;
     setLoading(true);
-    setError(null);
-
-    try {
-      const user = await signInWithGoogle();
-      setUser(user);
-      navigate('/', { replace: true });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : '로그인에 실패했습니다.';
-      setError(message);
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
+    startGoogleLogin();
   };
 
   return (
@@ -49,10 +45,10 @@ function Login() {
                 <svg className="h-5 w-5" viewBox="0 0 18 18">
                   <path d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209.838-.674 1.45-1.428 1.952v2.217h2.318c1.353-1.247 2.132-3.085 2.132-5.268 0-.537-.06-1.055-.17-1.542z" fill="#ffffff"/>
                   <path d="M9 16.5c1.3 0 2.5-.428 3.416-1.163l-1.415-1.096c-.49.33-1.116.527-1.845.527-1.383 0-2.527-1.116-2.658-2.48H5.317v-1.21h4.325c.13 1.364 1.275 2.48 2.658 2.48.73 0 1.356-.197 1.845-.527l1.415 1.096c-.916.735-2.116 1.163-3.416 1.163z" fill="#ffffff"/>
-                  <path d="M5.317 9.25H3.137v1.21h2.18c-.13-1.364.275-2.48.658-2.48.73 0 1.356.197 1.845.527l-1.415 1.096c-.916.735-2.116 1.163-3.416 1.163z" fill="#ffffff"/>
+                  <path d="M5.317 9.25H3.137v1.21h2.18c-.13-1.364.275-2.48.658-2.48.73 0 1.356.197 1.845.527l1.415-1.096c-.916-.735-2.116-1.163-3.416-1.163z" fill="#ffffff"/>
                   <path d="M9 3.178c1.483 0 2.82.508 3.416 1.366l1.415-1.096C12.193 2.208 10.69 1.66 9 1.66c-2.067 0-3.864.705-5.183 1.818l2.318 1.79c.57-.76 1.58-1.29 2.865-1.29z" fill="#ffffff"/>
                 </svg>
-                {loading ? '로그인 중...' : 'Google로 계속하기'}
+                {loading ? 'Google 로그인으로 이동 중...' : 'Google로 계속하기'}
               </span>
             </button>
 
@@ -65,14 +61,10 @@ function Login() {
 
           <div className="bg-gray-50 px-8 py-4">
             <p className="text-center text-xs text-gray-500">
-              가계부를 쉽고 빠르게 관리해보세요
+              1회 Google 인증 후 장기 세션이 안전하게 유지됩니다
             </p>
           </div>
         </div>
-
-        <p className="mt-6 text-center text-xs text-gray-500">
-          클릭하여 로그인하면 이용약관에 동의하게 됩니다
-        </p>
       </div>
     </div>
   );

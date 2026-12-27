@@ -16,6 +16,7 @@ import EmptyState from '../components/EmptyState';
 import SyncIndicator from '../components/SyncIndicator';
 import SyncQueueModal from '../components/SyncQueueModal';
 import ChangeHistoryModal from '../components/ChangeHistoryModal';
+import SettingsModal from '../components/SettingsModal';
 import { useTemplatePicker } from '../components/TemplatePickerModal';
 import { useTemplateSave } from '../components/TemplateSaveModal';
 import type { ParsedInput } from '../lib/parser';
@@ -42,7 +43,6 @@ function Home() {
   const { logout } = useAuth();
   const [loadingMore, setLoadingMore] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [setupRequired, setSetupRequired] = useState(false);
   const [quickParsed, setQuickParsed] = useState<ParsedInput | null>(null);
   const [quickEntryResetSignal, setQuickEntryResetSignal] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -303,25 +303,11 @@ function Home() {
     };
   }, []);
 
-  const handleSetup = async () => {
-    try {
-      const response = await api.setup();
-      if (response.success) {
-        await showAlert('Google 시트가 생성되었습니다!');
-        setSetupRequired(false);
-        await loadRecords();
-      }
-    } catch (error) {
-      console.error('Setup failed:', error);
-      await showAlert('설정에 실패했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'));
-    }
-  };
-
   const handleLogout = async () => {
     if (!(await showConfirm('로그아웃하시겠습니까?'))) {
       return;
     }
-    logout();
+    await logout();
     navigate('/login', { replace: true });
   };
 
@@ -575,38 +561,17 @@ function Home() {
       />
     ));
 
-  if (setupRequired) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 px-4">
-        <div className="w-full max-w-md">
-          <div className="mb-8 text-center">
-            <h1 className="mb-2 text-3xl font-bold text-gray-900">Moni</h1>
-            <p className="text-gray-600">Google 시트를 생성해야 합니다</p>
-          </div>
-
-          <div className="overflow-hidden rounded-2xl bg-white shadow-lg">
-            <div className="p-8 text-center">
-              <div className="mb-6 flex justify-center">
-                <div className="rounded-full bg-blue-100 p-4">
-                  <svg className="h-8 w-8 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                  </svg>
-                </div>
-              </div>
-
-              <button
-                onClick={handleSetup}
-                disabled={isPending}
-                className="w-full rounded-xl bg-blue-600 px-6 py-4 font-medium text-white transition-all hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-blue-400"
-              >
-                {isPending ? '생성 중...' : '시트 생성'}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const openSettingsModal = () =>
+    overlay.openAsync<void>(({ isOpen, close, unmount }) => (
+      <SettingsModal
+        isOpen={isOpen}
+        onClose={() => close(undefined)}
+        onAfterClose={unmount}
+        onDataImported={async () => {
+          await loadRecords();
+        }}
+      />
+    ));
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -632,7 +597,7 @@ function Home() {
                 </span>
               </div>
             </div>
-            <div className="flex gap-2">
+            <div className="flex gap-1.5 sm:gap-2">
               <button
                 onClick={() => navigate('/search')}
                 aria-label="검색"
@@ -661,7 +626,17 @@ function Home() {
                 </svg>
               </button>
               <button
-                onClick={handleLogout}
+                onClick={() => void openSettingsModal()}
+                aria-label="데이터 및 API 설정"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+              >
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+              </button>
+              <button
+                onClick={() => void handleLogout()}
                 aria-label="로그아웃"
                 className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
               >

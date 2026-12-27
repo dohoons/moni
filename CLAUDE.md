@@ -1,64 +1,44 @@
-# Moni 배포 가이드
+# Moni 개발 및 배포 가이드
 
-## 초기 설정 (최초 1회)
+## 아키텍처 (Cloudflare Workers + D1)
 
-### 1. GAS 편집기에서 Web App 배포 생성
+- **프론트엔드 (`frontend/`)**: React + Vite + PWA 정적 빌드 → Cloudflare Workers Static Assets로 통합 서빙
+- **백엔드 (`worker/`)**: Hono REST API + 표준 SQLite(Cloudflare D1)
+  - 웹 인증: Google OAuth 2.0 (1회 확인) + D1 기반 180일 Sliding `HttpOnly` 세션 쿠키
+  - 자동화 인증: 권한 분리 PAT (`read`, `append`, `write`, SHA-256 해시 저장) + `/openapi.json`
+  - 안전장치: `record_audit_logs` 서버 변경 이력 및 원클릭 복구 + Google Sheets 일일 자동 백업(매일 새벽 4시 KST, 빈 DB/급감 방지 가드 포함)
+  - 데이터 주권: 원클릭 CSV / 표준 SQLite `.sql` 백업 및 CSV 가져오기
+- **레거시 (`backend/`)**: 기존 Google Apps Script 코드 (롤백/참고용 보존)
 
-1. [GAS 편집기](https://script.google.com/)에서 프로젝트 열기
-2. **배포** > **새 배포** 클릭
-3. 설정:
-   - **배포 유형**: 웹 앱
-   - **설명**: Production
-   - **다음으로 실행**: **본인 (Me)** ← 중요!
-   - **액세스할 수 있는 사용자**: 액세스한 사람
-4. **배포** 클릭
-5. 나온 **Web App URL**을 `.env.local`에 설정
-
-### 2. 프론트엔드 환경변수 설정
-
-`frontend/.env.local`:
-```env
-VITE_GAS_WEB_APP_URL=<GAS 편집기에서 배포 후 나온 URL>
-```
-
-> 이 URL은 영구적입니다. 배포 관리에서 버전을 업데이트하면 URL은 유지됩니다.
+자세한 최초 설정 방법은 [docs/CLOUDFLARE_SETUP.md](./docs/CLOUDFLARE_SETUP.md)를 참고하세요.
 
 ---
 
-## 일반적인 개발 워크플로우
-
-### 1. 코드 업로드 (GAS 서버)
-로컬 코드를 구글 서버로 업로드합니다. **이 단계에서는 실제 Web App에 반영되지 않습니다.**
+## 로컬 개발
 
 ```bash
-cd backend
-clasp push --force
+# 1. 로컬 시크릿 파일 생성 (Git 미추적)
+cp worker/.dev.vars.example worker/.dev.vars
+
+# 2. 로컬 D1 마이그레이션 적용 및 Worker 실행 (http://127.0.0.1:8787)
+cd worker && npm install && npm run db:migrate:local && npm run dev
+
+# 3. 다른 터미널에서 프론트엔드 실행 (http://localhost:5173, /api 자동 프록시)
+cd frontend && npm install && npm run dev
 ```
 
-### 2. 배포 버전 업데이트 (웹에서 수행)
-업로드된 코드를 실제 Web App(URL)에 적용하기 위해 버전을 업데이트합니다.
+---
 
-1. `clasp open` 명령어로 [GAS 편집기](https://script.google.com/) 열기
-2. 우측 상단 **배포** > **배포 관리** 클릭
-3. 현재 활성화된 배포의 **설정(연필 아이콘/수정)** 클릭
-4. **버전** 드롭다운에서 **'새 버전'** 선택
-5. **배포** 클릭
+## 자동 배포 (GitHub Actions)
 
-> **Tip:** 이렇게 기존 배포를 수정해야 URL이 변경되지 않습니다.
+`main` 브랜치에 푸시하면 `.github/workflows/deploy.yml`이 자동으로 실행됩니다:
+1. `frontend` 프로덕션 빌드 (`tsc -b && vite build`)
+2. `worker` 타입체크 및 D1 원격 마이그레이션 적용
+3. Cloudflare Workers (정적 웹 청크 + API + Cron) 통합 배포
 
 ---
 
 ## 주의사항
 
-- **`clasp deploy` 사용 금지**: 이 명령어를 사용하면 새로운 배포(새 URL)가 생성되므로 사용하지 않습니다.
-- **버전 관리**: GAS의 버전 관리는 배포 시점에 의존하므로, 소스 코드의 형상 관리는 **Git**을 이용합니다.
+- **환경변수/시크릿 커밋 금지**: `.dev.vars`, 실제 `database_id`, OAuth Secret, Service Account 키, API Token은 저장소에 커밋하지 않고 Cloudflare Secrets 및 GitHub Secrets로만 관리합니다.
 - **커밋 메시지**: 커밋 메시지에 `Co-Authored-By` 등 작성자 정보를 포함하지 마세요. 순수한 변경 내용만 담아야 합니다.
-
----
-
-## 빠른 참고
-
-| 명령어 | 용도 |
-|--------|------|
-| `clasp push --force` | 로컬 코드를 GAS 서버로 업로드 (반영 X) |
-| `clasp open` | GAS 웹 편집기 열기 (배포 수정 시 사용) |

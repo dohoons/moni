@@ -1,0 +1,16 @@
+# 로컬 개발 전용 환경변수 예시 (복사해서 worker/.dev.vars로 저장 후 값 입력)
+# 주의: .dev.vars는 .gitignore에 등록되어 저장소에 커밋되지 않습니다.
+
+# 필수: Google OAuth 1회 인증 + 장기 세션 쿠키
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+ALLOWED_EMAIL=
+SESSION_SECRET=
+
+# 선택: Google Sheets 주기적 자동 백업 (미설정 시 백업 기능만 비활성화)
+GOOGLE_BACKUP_SA_EMAIL=
+GOOGLE_BACKUP_SA_PRIVATE_KEY=
+GOOGLE_BACKUP_SPREADSHEET_ID=
+
+# 로컬 localhost에서만 테스트 로그인(/api/auth/dev-login) 허용 여부 (프로덕션 금지)
+DEV_AUTH_BYPASS=false
