@@ -16,12 +16,8 @@ build/
 out/
 coverage/
 
-# Backend (Google Apps Script / Clasp)
-.clasprc.json
-.clasp.json
-creds.json
-
 # Local config & temporary files
+creds.json
 **.local*
 .history/
 .dev.vars

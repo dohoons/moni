@@ -111,7 +111,8 @@ npx wrangler d1 execute moni-db --remote --file=../seed.sql
 
 ---
 
-## 8. 전환 완료 후 마무리
-1. 아이폰 Safari에서 새 주소(`https://moni.<내-서브도메인>.workers.dev`) 접속 → **홈 화면에 추가**
-2. Google 로그인 1회 완료 후 다음 날에도 로그인 유지되는지 확인
-3. 이상 없으면 GitHub 저장소 Settings에서 **Visibility → Private** 전환 및 기존 GitHub Pages·GAS 웹앱 비활성화
+## 8. 커스텀 도메인 연결 및 마무리
+1. `worker/wrangler.jsonc`에는 기본적으로 `"workers_dev": false`, `"preview_urls": false`가 설정되어 있습니다. Cloudflare 대시보드(`Workers & Pages → moni → Settings → Domains & Routes → Custom Domains`)에서 본인 도메인을 연결해 사용하세요. *(도메인이 없다면 `workers_dev: true`로 변경해 `*.workers.dev`를 사용할 수 있습니다.)*
+2. 아이폰 Safari에서 배포 주소 접속 → **공유 → 홈 화면에 추가**로 PWA 설치
+3. Google 로그인 1회 완료 후 세션 유지 및 백업 동작 확인
+4. 원할 경우 저장소 Settings에서 **Visibility → Private**으로 전환하거나, 시크릿이 없는 현재 상태로 **Public** 유지 가능

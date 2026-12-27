@@ -8,7 +8,6 @@
   - 자동화 인증: 권한 분리 PAT (`read`, `append`, `write`, SHA-256 해시 저장) + `/openapi.json`
   - 안전장치: `record_audit_logs` 서버 변경 이력 및 원클릭 복구 + Google Sheets 일일 자동 백업(매일 새벽 4시 KST, 빈 DB/급감 방지 가드 포함)
   - 데이터 주권: 원클릭 CSV / 표준 SQLite `.sql` 백업 및 CSV 가져오기
-- **레거시 (`backend/`)**: 기존 Google Apps Script 코드 (롤백/참고용 보존)
 
 자세한 최초 설정 방법은 [docs/CLOUDFLARE_SETUP.md](./docs/CLOUDFLARE_SETUP.md)를 참고하세요.
 
