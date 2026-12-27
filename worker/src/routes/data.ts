@@ -143,7 +143,7 @@ dataRoutes.get('/export/sql', requireScope('read'), async (c) => {
 
 /**
  * POST /api/import/csv
- * Browser session only: imports exported Google Sheets Data or Templates CSV idempotently.
+ * Browser session only: imports Data or Templates CSV idempotently.
  */
 dataRoutes.post('/import/csv', requireSessionOnly, async (c) => {
   const body = await c.req.json<{ target?: string; csv?: string }>().catch(() => null);

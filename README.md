@@ -42,7 +42,7 @@ graph LR
 - 실수나 자동화 오작동 시 설정 화면의 **변경 이력 · 복구** 탭에서 클릭 한 번으로 이전 상태로 되돌릴 수 있습니다.
 
 ### 5. 데이터 주권 & Google Sheets 일일 자동 백업
-- 설정 화면에서 언제든 **Excel 호환 CSV(UTF-8 BOM)**와 **표준 SQLite `.sql` 덤프**를 내려받거나 기존 Google Sheets CSV를 가져올 수 있습니다.
+- 설정 화면에서 언제든 **Excel 호환 CSV(UTF-8 BOM)**와 **표준 SQLite `.sql` 덤프**를 내려받거나 백업 CSV를 다시 가져와 복원할 수 있습니다.
 - Cloudflare Cron Trigger(매일 04:00 KST)와 수동 백업 버튼으로 지정된 Google Sheets 1개(`Data`, `Templates`, `BackupMeta`)를 제자리 업데이트해 Google Drive 버전 기록을 자동 누적합니다.
 - DB가 비어 있거나 이전 백업 대비 건수가 50% 이상 급감하면 덮어쓰기를 자동 중단하는 보호 가드가 포함되어 있습니다.
 
@@ -62,13 +62,12 @@ graph LR
 moni/
 ├── frontend/               # React + Vite PWA 프론트엔드
 ├── worker/                 # Cloudflare Workers (Hono API + D1 + Cron)
-│   ├── migrations/         # 표준 SQLite 마이그레이션 (0001_init.sql)
+│   ├── migrations/         # 표준 SQLite 스키마 (0001_init.sql)
 │   └── src/
 │       ├── db/             # 벤더 중립 SqlDatabase 인터페이스 & D1 어댑터
 │       ├── middleware/     # 세션 쿠키 & Scoped PAT 이중 인증
 │       ├── routes/         # auth, records, templates, stats, tokens, audit, data, openapi
 │       └── services/       # Google Sheets Service Account 자동 백업
-├── scripts/                # Google Sheets CSV → SQLite seed 변환 CLI
 ├── docs/                   # 셀프 호스팅 및 Cloudflare 설정 가이드
 └── .github/workflows/      # GitHub Actions 자동 검증 & 배포 파이프라인
 ```
