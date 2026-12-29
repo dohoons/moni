@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
+import { overlay } from 'overlay-kit';
 import { type ParsedInput } from '../lib/parser';
 import { INCOME_CATEGORIES, EXPENSE_CATEGORIES, type PaymentMethod } from '../constants';
 import { useDialogViewport } from '../hooks/useDialogViewport';
@@ -7,6 +8,7 @@ import { showAlert, showConfirm } from '../services/message-dialog';
 import type { Template } from '../services/api';
 import ModalShell from './ModalShell';
 import DialogSelect from './DialogSelect';
+import DatePickerModal from './DatePickerModal';
 import { getTodayDate, isValidDateString } from '../lib/date';
 
 export interface Record {
@@ -243,6 +245,28 @@ function DetailEntryInner({
     });
   };
 
+  const openDatePicker = async () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+
+    const selectedDate = await overlay.openAsync<string | null>(
+      ({ isOpen: pickerOpen, close, unmount }) => (
+        <DatePickerModal
+          isOpen={pickerOpen}
+          value={date}
+          onClose={() => close(null)}
+          onAfterClose={unmount}
+          onSelect={(nextDate) => close(nextDate)}
+        />
+      )
+    );
+
+    if (selectedDate) {
+      setDate(selectedDate);
+    }
+  };
+
   return (
     <ModalShell
       open={isOpen}
@@ -287,29 +311,46 @@ function DetailEntryInner({
             {isEditMode && (
               <div>
                 <label htmlFor="date" className="mb-2 block text-sm font-medium text-gray-700">날짜 (YYYYMMDD)</label>
-                <input
-                  id="date"
-                  type="text"
-                  inputMode="numeric"
-                  value={date.replace(/-/g, '')}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                    let val = e.target.value.replace(/\D/g, '');
-                    if (val.length > 8) val = val.slice(0, 8);
+                <div className="relative">
+                  <input
+                    id="date"
+                    type="text"
+                    inputMode="numeric"
+                    value={date.replace(/-/g, '')}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                      let val = e.target.value.replace(/\D/g, '');
+                      if (val.length > 8) val = val.slice(0, 8);
 
-                    // YYYY-MM-DD 형식으로 변환하여 저장
-                    let formatted = val;
-                    if (val.length >= 5) {
-                      formatted = val.slice(0, 4) + '-' + val.slice(4, 6) + (val.length > 6 ? '-' + val.slice(6) : '');
-                    } else if (val.length >= 4) {
-                      formatted = val.slice(0, 4) + '-' + val.slice(4);
-                    }
+                      // YYYY-MM-DD 형식으로 변환하여 저장
+                      let formatted = val;
+                      if (val.length >= 5) {
+                        formatted = val.slice(0, 4) + '-' + val.slice(4, 6) + (val.length > 6 ? '-' + val.slice(6) : '');
+                      } else if (val.length >= 4) {
+                        formatted = val.slice(0, 4) + '-' + val.slice(4);
+                      }
 
-                    setDate(formatted);
-                  }}
-                  placeholder="20250119"
-                  maxLength={8}
-                  className="w-full rounded-xl border-2 border-gray-200 px-4 py-3 outline-none transition-all placeholder:text-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-                />
+                      setDate(formatted);
+                    }}
+                    placeholder="20250119"
+                    maxLength={8}
+                    className="w-full rounded-xl border-2 border-gray-200 px-4 py-3 pr-12 outline-none transition-all placeholder:text-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void openDatePicker()}
+                    aria-label="달력에서 날짜 선택"
+                    className="absolute right-2 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  >
+                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
+                      />
+                    </svg>
+                  </button>
+                </div>
               </div>
             )}
 
