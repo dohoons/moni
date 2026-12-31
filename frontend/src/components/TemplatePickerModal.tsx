@@ -120,8 +120,9 @@ function SortableTemplateRow({
   });
 
   const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
+    transform: CSS.Translate.toString(transform),
+    transition: isDragging ? 'none' : transition,
+    willChange: isDragging ? ('transform' as const) : undefined,
   };
 
   const catLabel = template.category || (template.type === 'income' ? '수입' : '기타');
@@ -141,9 +142,9 @@ function SortableTemplateRow({
           onTemplateClick(template);
         }
       }}
-      className={`mb-2 flex w-full items-center gap-2.5 rounded-[16px] px-3 py-3 text-left transition-all ${
+      className={`mb-2 flex w-full items-center gap-2.5 rounded-[16px] px-3 py-3 text-left transition-colors ${
         isDragging
-          ? 'z-10 bg-[#E8F3FF] ring-1 ring-[#3182F6]/30 shadow-md'
+          ? 'relative z-10 bg-[#E8F3FF] ring-1 ring-[#3182F6]/30 shadow-md'
           : 'bg-[#F7F8FA] hover:bg-[#F2F4F6]'
       }`}
       data-template-id={template.id}
