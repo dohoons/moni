@@ -30,6 +30,7 @@ export interface StatsData {
   previousMonth: StatsMonth;
   currentMonthDaily: Array<{ day: number; amount: number }>;
   previousMonthDaily: Array<{ day: number; amount: number }>;
+  yearIncome?: number;
   yearSavings: number;
   yearExpense: number;
   lastYearSavings: number;

@@ -39,12 +39,15 @@ function getDailyExpenses(records: StatRow[], year: number, month: number) {
 function getMonthStats(records: StatRow[], year: number, month: number) {
   const monthRecords = getMonthRecords(records, year, month);
   let total = 0;
+  let incomeTotal = 0;
   let expenseTotal = 0;
   const byCategory: Record<string, number> = {};
 
   for (const r of monthRecords) {
     total += r.amount;
-    if (r.amount < 0) {
+    if (r.amount > 0) {
+      incomeTotal += r.amount;
+    } else if (r.amount < 0) {
       const absAmount = Math.abs(r.amount);
       expenseTotal += absAmount;
       const cat = r.category || '미분류';
@@ -52,7 +55,7 @@ function getMonthStats(records: StatRow[], year: number, month: number) {
     }
   }
 
-  return { expenseTotal, total, byCategory };
+  return { incomeTotal, expenseTotal, total, byCategory };
 }
 
 const statsRoutes = new Hono<AppEnv>();
@@ -96,10 +99,12 @@ statsRoutes.get('/', requireScope('read'), async (c) => {
   const currentMonthDaily = getDailyExpenses(records, year, month);
   const previousMonthDaily = getDailyExpenses(records, prevYear, prevMonth);
 
+  let yearIncome = 0;
   let yearSavings = 0;
   let yearExpense = 0;
   for (let m = 1; m <= month; m++) {
     const stats = getMonthStats(records, year, m);
+    yearIncome += stats.incomeTotal;
     yearSavings += stats.total;
     yearExpense += stats.expenseTotal;
   }
@@ -116,6 +121,7 @@ statsRoutes.get('/', requireScope('read'), async (c) => {
       previousMonth,
       currentMonthDaily,
       previousMonthDaily,
+      yearIncome,
       yearSavings,
       yearExpense,
       lastYearSavings,

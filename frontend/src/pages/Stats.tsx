@@ -269,6 +269,7 @@ function Stats() {
   const defaultMonth = now.getMonth() + 1;
 
   const [activeTab, setActiveTab] = useState<TabType>('monthly');
+  const [showExactSavingsRate, setShowExactSavingsRate] = useState(false);
   const [selectedYear, setSelectedYear] = useState(() => {
     const urlYear = Number(searchParams.get('year'));
     return Number.isInteger(urlYear) && urlYear >= 2000 && urlYear <= 9999 ? urlYear : defaultYear;
@@ -375,9 +376,16 @@ function Stats() {
   const currentCategoryData = transformCategoryData(safeCurrentMonth.byCategory);
   const yearSavings = toSafeNumber(stats?.yearSavings);
   const yearExpense = toSafeNumber(stats?.yearExpense);
-  const yearSavingsRate = yearSavings + yearExpense > 0
-    ? Math.round((yearSavings / (yearSavings + yearExpense)) * 100)
+  const yearIncome = stats?.yearIncome != null
+    ? toSafeNumber(stats.yearIncome)
+    : Math.max(0, yearSavings + yearExpense);
+  const yearSavingsRateRaw = yearIncome > 0
+    ? (yearSavings / yearIncome) * 100
     : 0;
+  const yearSavingsRate = Math.round(yearSavingsRateRaw);
+  const yearSavingsRateDisplay = showExactSavingsRate
+    ? yearSavingsRateRaw.toFixed(2)
+    : String(yearSavingsRate);
 
   const previousMonthDate = new Date(selectedYear, selectedMonth - 2, 1);
   const previousYear = previousMonthDate.getFullYear();
@@ -955,25 +963,53 @@ function Stats() {
                             />
                           </PieChart>
                         </ResponsiveContainer>
-                        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                          <span className={`text-[34px] font-extrabold leading-none tracking-[-0.04em] tabular-nums ${yearSavingsRate > 0 ? 'text-[#03B26C]' : 'text-[#F04452]'}`}>
-                            {yearSavingsRate}%
-                          </span>
-                          <span className="mt-1 text-[12px] font-semibold text-[#8B95A1]">저축률</span>
+                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.93 }}
+                            transition={SPRING_SNAPPY}
+                            onClick={() => setShowExactSavingsRate((prev) => !prev)}
+                            aria-pressed={showExactSavingsRate}
+                            aria-label={showExactSavingsRate ? '저축률 정수로 보기' : '저축률 소수점 둘째 자리까지 보기'}
+                            className="pointer-events-auto flex h-[118px] w-[118px] flex-col items-center justify-center rounded-full transition-colors hover:bg-[#F7F8FA]/85 active:bg-[#F2F4F6] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3182F6]"
+                          >
+                            <span
+                              className={`font-extrabold leading-none tracking-[-0.04em] tabular-nums transition-all ${
+                                showExactSavingsRate ? 'text-[23px]' : 'text-[34px]'
+                              } ${yearSavingsRateRaw > 0 ? 'text-[#03B26C]' : 'text-[#F04452]'}`}
+                            >
+                              {yearSavingsRateDisplay}%
+                            </span>
+                            <span className="mt-1.5 inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#8B95A1]">
+                              <span>저축률</span>
+                              <span className="rounded-[5px] bg-[#F2F4F6] px-1 py-[1px] text-[9.5px] font-bold tabular-nums text-[#6B7684]">
+                                {showExactSavingsRate ? '0.00' : '정수'}
+                              </span>
+                            </span>
+                          </motion.button>
                         </div>
                       </div>
 
-                      <div className="mt-4 grid grid-cols-2 gap-2.5">
-                        <div className="rounded-[16px] bg-[#E8FAF2] p-4 text-center">
-                          <div className="text-[11.5px] font-semibold text-[#028A54]">연간 저축</div>
-                          <div className="mt-1 truncate text-[18px] font-extrabold tracking-[-0.03em] tabular-nums text-[#03B26C]">
-                            {yearSavings.toLocaleString()}원
+                      <div className="mt-4 space-y-2.5">
+                        <div className="flex items-center justify-between rounded-[16px] bg-[#EBF4FF] px-4 py-3.5">
+                          <div className="text-[12.5px] font-semibold text-[#1B64DA]">연간 수입 합계</div>
+                          <div className="text-[18px] font-extrabold tracking-[-0.03em] tabular-nums text-[#1B64DA]">
+                            +{yearIncome.toLocaleString()}원
                           </div>
                         </div>
-                        <div className="rounded-[16px] bg-[#F7F8FA] p-4 text-center">
-                          <div className="text-[11.5px] font-semibold text-[#6B7684]">연간 지출</div>
-                          <div className="mt-1 truncate text-[18px] font-extrabold tracking-[-0.03em] tabular-nums text-[#191F28]">
-                            {yearExpense.toLocaleString()}원
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="rounded-[16px] bg-[#E8FAF2] p-4 text-center">
+                            <div className="text-[11.5px] font-semibold text-[#028A54]">연간 저축</div>
+                            <div className="mt-1 truncate text-[17.5px] font-extrabold tracking-[-0.03em] tabular-nums text-[#03B26C]">
+                              {yearSavings.toLocaleString()}원
+                            </div>
+                          </div>
+                          <div className="rounded-[16px] bg-[#F7F8FA] p-4 text-center">
+                            <div className="text-[11.5px] font-semibold text-[#6B7684]">연간 지출</div>
+                            <div className="mt-1 truncate text-[17.5px] font-extrabold tracking-[-0.03em] tabular-nums text-[#191F28]">
+                              {yearExpense.toLocaleString()}원
+                            </div>
                           </div>
                         </div>
                       </div>
