@@ -39,6 +39,7 @@ interface SortableTemplateRowProps {
   activeDeletingId: string | null;
   onTemplateClick: (template: Template) => void;
   onDelete: (template: Template) => void;
+  onDragHandlePointerDown: () => void;
   getSubtitle: (template: Template) => string;
   getAmountLabel: (template: Template) => string;
 }
@@ -109,6 +110,7 @@ function SortableTemplateRow({
   activeDeletingId,
   onTemplateClick,
   onDelete,
+  onDragHandlePointerDown,
   getSubtitle,
   getAmountLabel,
 }: SortableTemplateRowProps) {
@@ -124,6 +126,7 @@ function SortableTemplateRow({
 
   const catLabel = template.category || (template.type === 'income' ? '수입' : '기타');
   const catMeta = getCategoryMeta(catLabel);
+  const { onPointerDown: dndOnPointerDown, ...restListeners } = canDrag ? (listeners ?? {}) : {};
 
   return (
     <div
@@ -148,7 +151,28 @@ function SortableTemplateRow({
       <span
         aria-label={canDrag ? '드래그 핸들' : '드래그 핸들(사용 불가)'}
         {...attributes}
-        {...(canDrag ? listeners : {})}
+        {...restListeners}
+        onPointerDown={(event) => {
+          if (!canDrag) return;
+          onDragHandlePointerDown();
+          dndOnPointerDown?.(event);
+        }}
+        onTouchStart={(event) => {
+          if (!canDrag) return;
+          event.stopPropagation();
+        }}
+        onTouchMove={(event) => {
+          if (!canDrag) return;
+          event.stopPropagation();
+        }}
+        onTouchEnd={(event) => {
+          if (!canDrag) return;
+          event.stopPropagation();
+        }}
+        onTouchCancel={(event) => {
+          if (!canDrag) return;
+          event.stopPropagation();
+        }}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -270,8 +294,12 @@ function TemplatePickerModal({
   const [skipClickId, setSkipClickId] = useState<string | null>(null);
   const [localSavingOrder, setLocalSavingOrder] = useState(false);
   const [localDeletingId, setLocalDeletingId] = useState<string | null>(null);
+  const [isDraggingItem, setIsDraggingItem] = useState(false);
 
   const queuedReorderIdsRef = useRef<string[] | null>(null);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const isDraggingRef = useRef(false);
+  const isHandlePointerActiveRef = useRef(false);
 
   const filtered = useMemo(
     () => orderTemplates(templates, orderedTemplateIds),
@@ -377,12 +405,61 @@ function TemplatePickerModal({
     startReorderPersist(queued);
   }, [activeDeletingId, reorderMutation.isPending, startReorderPersist]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const container = listContainerRef.current;
+
+    const preventScrollDuringDrag = (event: Event) => {
+      if (!isDraggingRef.current && !isHandlePointerActiveRef.current) return;
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+    };
+
+    const clearHandlePointer = () => {
+      isHandlePointerActiveRef.current = false;
+    };
+
+    container?.addEventListener('touchmove', preventScrollDuringDrag, { passive: false });
+    container?.addEventListener('wheel', preventScrollDuringDrag, { passive: false });
+    window.addEventListener('pointerup', clearHandlePointer);
+    window.addEventListener('pointercancel', clearHandlePointer);
+    window.addEventListener('touchend', clearHandlePointer);
+    window.addEventListener('touchcancel', clearHandlePointer);
+
+    return () => {
+      container?.removeEventListener('touchmove', preventScrollDuringDrag);
+      container?.removeEventListener('wheel', preventScrollDuringDrag);
+      window.removeEventListener('pointerup', clearHandlePointer);
+      window.removeEventListener('pointercancel', clearHandlePointer);
+      window.removeEventListener('touchend', clearHandlePointer);
+      window.removeEventListener('touchcancel', clearHandlePointer);
+      isHandlePointerActiveRef.current = false;
+      isDraggingRef.current = false;
+    };
+  }, [isOpen]);
+
+  const handleDragHandlePointerDown = useCallback(() => {
+    isHandlePointerActiveRef.current = true;
+  }, []);
+
+  const handleDragStart = useCallback(() => {
+    isDraggingRef.current = true;
+    setIsDraggingItem(true);
+  }, []);
+
   const handleDragCancel = useCallback(() => {
-    // no-op; kept for explicit drag lifecycle handling.
+    isDraggingRef.current = false;
+    isHandlePointerActiveRef.current = false;
+    setIsDraggingItem(false);
   }, []);
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
+      isDraggingRef.current = false;
+      isHandlePointerActiveRef.current = false;
+      setIsDraggingItem(false);
+
       const activeId = String(event.active.id);
       const overId = event.over ? String(event.over.id) : null;
 
@@ -432,6 +509,8 @@ function TemplatePickerModal({
     return `${Math.abs(template.amount).toLocaleString()}원`;
   };
 
+  const dragActive = isOpen && isDraggingItem;
+
   return (
     <ModalShell
       open={isOpen}
@@ -440,7 +519,7 @@ function TemplatePickerModal({
       variant="sheet"
       sheetZIndexClassName="z-[60]"
       sheetBackdropClassName="bg-[#191F28]/38 backdrop-blur-[5px]"
-      pullToClose
+      pullToClose={!dragActive}
     >
       <ModalShell.SheetHandle />
       <div className="flex items-center justify-between border-b border-[#F2F4F6] px-5 pb-3.5 pt-2 sm:px-6 sm:py-4">
@@ -458,7 +537,12 @@ function TemplatePickerModal({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5">
+      <div
+        ref={listContainerRef}
+        className={`min-h-0 flex-1 overflow-y-auto px-4 py-3.5 ${
+          dragActive ? 'touch-none select-none overscroll-none' : 'overscroll-contain'
+        }`}
+      >
         {isLoading && <p className="px-2 py-6 text-center text-[13.5px] text-[#6B7684]">불러오는 중...</p>}
         {!isLoading && errorMessage && <p className="px-2 py-6 text-center text-[13.5px] text-[#F04452]">{errorMessage}</p>}
         {!isLoading && !errorMessage && filtered.length === 0 && (
@@ -468,6 +552,8 @@ function TemplatePickerModal({
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}
+            autoScroll={false}
+            onDragStart={handleDragStart}
             onDragEnd={handleDragEnd}
             onDragCancel={handleDragCancel}
           >
@@ -483,6 +569,7 @@ function TemplatePickerModal({
                   onDelete={(item) => {
                     void handleDeleteTemplate(item);
                   }}
+                  onDragHandlePointerDown={handleDragHandlePointerDown}
                   getSubtitle={getSubtitle}
                   getAmountLabel={getAmountLabel}
                 />

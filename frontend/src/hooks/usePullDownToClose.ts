@@ -89,15 +89,18 @@ export function usePullDownToClose({ onClose, threshold = 88, enabled = true }: 
   const onTouchEnd = () => finishDrag();
   const onTouchCancel = () => finishDrag();
 
+  const activeTranslateY = enabled ? translateY : 0;
+  const activeIsDragging = enabled && isDragging;
+
   const panelStyle: CSSProperties = {
-    transform: translateY ? `translateY(${translateY}px)` : undefined,
-    transition: isDragging ? 'none' : 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
+    transform: activeTranslateY ? `translateY(${activeTranslateY}px)` : undefined,
+    transition: activeIsDragging ? 'none' : 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
   };
 
   return {
     panelRef,
     panelStyle,
-    dragProgress: Math.min(1, translateY / threshold),
+    dragProgress: Math.min(1, activeTranslateY / threshold),
     panelTouch: {
       onTouchStart,
       onTouchMove,
