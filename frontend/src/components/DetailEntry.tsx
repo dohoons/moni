@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
+import { motion } from 'motion/react';
 import { overlay } from 'overlay-kit';
 import { type ParsedInput } from '../lib/parser';
 import { INCOME_CATEGORIES, EXPENSE_CATEGORIES, type PaymentMethod } from '../constants';
@@ -10,6 +11,8 @@ import ModalShell from './ModalShell';
 import DialogSelect from './DialogSelect';
 import DatePickerModal from './DatePickerModal';
 import { getTodayDate, isValidDateString } from '../lib/date';
+import { Button, IconButton } from './Button';
+import { SPRING_SNAPPY } from './MotionPrimitives';
 
 export interface Record {
   id: string;
@@ -210,7 +213,6 @@ function DetailEntryInner({
       onSubmit(parsed);
     }
 
-    // Reset form (새 기록 모드일 때만)
     if (!isEditMode) {
       setIsIncome(false);
       setAmount('');
@@ -276,119 +278,73 @@ function DetailEntryInner({
       adjustForViewport
       pullToClose
     >
-        <ModalShell.SheetHandle />
-        {/* Header */}
-        <div className="flex flex-shrink-0 items-center justify-between border-b border-gray-200 px-6 py-4">
-          <h3 className="text-lg font-semibold text-gray-900">
-            {isEditMode ? '기록 수정' : '상세 기록'}
-          </h3>
-          <div className="flex items-center gap-2">
-            {showTemplateSaveButton && (
-              <button
-                type="button"
-                onClick={() => void requestTemplateSave()}
-                className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-700 transition-colors hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-              >
-                템플릿 저장
-              </button>
-            )}
-            {isEditMode && (
-              <button
-                type="button"
-                onClick={handleDelete}
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-700 transition-colors hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
-              >
-                삭제
-              </button>
-            )}
-          </div>
+      <ModalShell.SheetHandle />
+      {/* Header */}
+      <div className="flex flex-shrink-0 items-center justify-between border-b border-[#F2F4F6] px-5 pb-3.5 pt-2 sm:px-6 sm:py-4">
+        <h3 className="text-[18px] font-bold tracking-[-0.02em] text-[#191F28]">
+          {isEditMode ? '기록 수정' : '상세 기록'}
+        </h3>
+        <div className="flex items-center gap-1.5">
+          {showTemplateSaveButton && (
+            <Button variant="weak-primary" size="sm" onClick={() => void requestTemplateSave()}>
+              템플릿 저장
+            </Button>
+          )}
+          {isEditMode && (
+            <Button variant="weak-danger" size="sm" onClick={handleDelete}>
+              삭제
+            </Button>
+          )}
         </div>
+      </div>
 
-        <form onSubmit={handleFormSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
-          {/* Form */}
-          <div className="space-y-4 overflow-y-auto px-6 py-4">
-            {/* 날짜 (편집 모드에서만 표시) */}
-            {isEditMode && (
-              <div>
-                <label htmlFor="date" className="mb-2 block text-sm font-medium text-gray-700">날짜 (YYYYMMDD)</label>
-                <div className="relative">
-                  <input
-                    id="date"
-                    type="text"
-                    inputMode="numeric"
-                    value={date.replace(/-/g, '')}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                      let val = e.target.value.replace(/\D/g, '');
-                      if (val.length > 8) val = val.slice(0, 8);
-
-                      // YYYY-MM-DD 형식으로 변환하여 저장
-                      let formatted = val;
-                      if (val.length >= 5) {
-                        formatted = val.slice(0, 4) + '-' + val.slice(4, 6) + (val.length > 6 ? '-' + val.slice(6) : '');
-                      } else if (val.length >= 4) {
-                        formatted = val.slice(0, 4) + '-' + val.slice(4);
-                      }
-
-                      setDate(formatted);
-                    }}
-                    placeholder="20250119"
-                    maxLength={8}
-                    className="w-full rounded-xl border-2 border-gray-200 px-4 py-3 pr-12 outline-none transition-all placeholder:text-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void openDatePicker()}
-                    aria-label="달력에서 날짜 선택"
-                    className="absolute right-2 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                  >
-                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-                      />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-            )}
-
-          {/* 수입/지출 토글 */}
-          <div>
-            <label className="mb-2 block text-sm font-medium text-gray-700">유형</label>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => handleTypeChange(false)}
-                className={`flex-1 rounded-lg px-4 py-2.5 font-medium transition-all ${
-                  !isIncome
-                    ? 'bg-red-600 text-white shadow-md'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                }`}
-              >
-                지출
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTypeChange(true)}
-                className={`flex-1 rounded-lg px-4 py-2.5 font-medium transition-all ${
-                  isIncome
-                    ? 'bg-green-600 text-white shadow-md'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                }`}
-              >
-                수입
-              </button>
-            </div>
+      <form onSubmit={handleFormSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
+        <div className="space-y-4 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+          {/* Clean White-Thumb Segmented Control */}
+          <div className="relative grid grid-cols-2 rounded-[14px] bg-[#F2F4F6] p-1">
+            <button
+              type="button"
+              onClick={() => handleTypeChange(false)}
+              className={`relative z-10 h-10 rounded-[10px] text-[14px] font-semibold transition-colors ${
+                !isIncome ? 'text-[#191F28]' : 'text-[#6B7684]'
+              }`}
+            >
+              {!isIncome && (
+                <motion.span
+                  layoutId="clarity-detail-type-thumb"
+                  transition={SPRING_SNAPPY}
+                  className="absolute inset-0 -z-10 rounded-[10px] bg-white shadow-[0_1px_3px_rgba(0,27,55,0.12),0_0_0_0.5px_rgba(0,27,55,0.04)]"
+                />
+              )}
+              지출
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTypeChange(true)}
+              className={`relative z-10 h-10 rounded-[10px] text-[14px] font-semibold transition-colors ${
+                isIncome ? 'text-[#03B26C]' : 'text-[#6B7684]'
+              }`}
+            >
+              {isIncome && (
+                <motion.span
+                  layoutId="clarity-detail-type-thumb"
+                  transition={SPRING_SNAPPY}
+                  className="absolute inset-0 -z-10 rounded-[10px] bg-white shadow-[0_1px_3px_rgba(0,27,55,0.12),0_0_0_0.5px_rgba(0,27,55,0.04)]"
+                />
+              )}
+              수입
+            </button>
           </div>
 
-          {/* 금액 */}
-          <div>
-            <label htmlFor="amount" className="mb-2 block text-sm font-medium text-gray-700">
-              금액 <span className="text-red-500">*</span>
+          {/* Hero Amount Field */}
+          <div className="rounded-[18px] border border-transparent bg-[#F2F4F6] px-4 py-3.5 transition-all focus-within:border-[#3182F6] focus-within:bg-white focus-within:ring-[3px] focus-within:ring-[#3182F6]/12">
+            <label htmlFor="amount" className="block text-[12px] font-semibold text-[#6B7684]">
+              금액 <span className="text-[#F04452]">*</span>
             </label>
-            <div className="relative">
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className={`text-[24px] font-bold ${isIncome ? 'text-[#03B26C]' : 'text-[#191F28]'}`}>
+                {isIncome ? '+' : '-'}
+              </span>
               <input
                 id="amount"
                 type="number"
@@ -397,70 +353,125 @@ function DetailEntryInner({
                 value={amount}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setAmount(e.target.value)}
                 placeholder="0"
-                className="w-full rounded-xl border-2 border-gray-200 px-4 py-3 pr-12 text-lg outline-none transition-all placeholder:text-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+                className={`w-full bg-transparent text-[28px] font-extrabold tracking-[-0.03em] tabular-nums outline-none placeholder:text-[#C5CCD4] ${
+                  isIncome ? 'text-[#03B26C]' : 'text-[#191F28]'
+                }`}
               />
-              <span className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500">원</span>
+              <span className="shrink-0 text-[16px] font-semibold text-[#6B7684]">원</span>
             </div>
           </div>
 
-          {/* 메모 */}
+          {/* Date (edit mode) */}
+          {isEditMode && (
+            <div>
+              <label htmlFor="date" className="mb-1.5 block text-[12.5px] font-semibold text-[#4E5968]">
+                날짜 (YYYYMMDD)
+              </label>
+              <div className="relative">
+                <input
+                  id="date"
+                  type="text"
+                  inputMode="numeric"
+                  value={date.replace(/-/g, '')}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                    let val = e.target.value.replace(/\D/g, '');
+                    if (val.length > 8) val = val.slice(0, 8);
+
+                    let formatted = val;
+                    if (val.length >= 5) {
+                      formatted = val.slice(0, 4) + '-' + val.slice(4, 6) + (val.length > 6 ? '-' + val.slice(6) : '');
+                    } else if (val.length >= 4) {
+                      formatted = val.slice(0, 4) + '-' + val.slice(4);
+                    }
+
+                    setDate(formatted);
+                  }}
+                  placeholder="20261229"
+                  maxLength={8}
+                  className="h-[48px] w-full rounded-[14px] border border-transparent bg-[#F2F4F6] px-4 pr-12 text-[15px] font-medium tabular-nums text-[#191F28] outline-none transition-all placeholder:text-[#8B95A1] focus:border-[#3182F6] focus:bg-white focus:ring-[3px] focus:ring-[#3182F6]/12"
+                />
+                <IconButton
+                  variant="surface"
+                  size="xs"
+                  onClick={() => void openDatePicker()}
+                  aria-label="달력에서 날짜 선택"
+                  className="absolute right-2 top-1/2 -translate-y-1/2"
+                >
+                  <svg className="h-[17px] w-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={1.9}
+                      d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
+                    />
+                  </svg>
+                </IconButton>
+              </div>
+            </div>
+          )}
+
+          {/* Memo */}
           <div>
-            <label htmlFor="memo" className="mb-2 block text-sm font-medium text-gray-700">메모</label>
+            <label htmlFor="memo" className="mb-1.5 block text-[12.5px] font-semibold text-[#4E5968]">
+              메모
+            </label>
             <input
               id="memo"
               type="text"
               value={memo}
               onChange={(e: ChangeEvent<HTMLInputElement>) => setMemo(e.target.value)}
               placeholder="예: 점심, 커피, 교통비..."
-              className="w-full rounded-xl border-2 border-gray-200 px-4 py-3 outline-none transition-all placeholder:text-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
+              className="h-[48px] w-full rounded-[14px] border border-transparent bg-[#F2F4F6] px-4 text-[15px] font-medium text-[#191F28] outline-none transition-all placeholder:font-normal placeholder:text-[#8B95A1] focus:border-[#3182F6] focus:bg-white focus:ring-[3px] focus:ring-[#3182F6]/12"
             />
           </div>
 
-          {/* 결제수단 */}
-          <div>
-            <label htmlFor="method" className="mb-2 block text-sm font-medium text-gray-700">결제수단</label>
-            <DialogSelect
-              id="method"
-              label="결제수단"
-              value={method}
-              options={PAYMENT_METHOD_OPTIONS}
-              onChange={(selected) => setMethod(selected)}
-            />
-          </div>
-
-          {/* 카테고리 */}
-          <div>
-            <label htmlFor="category" className="mb-2 block text-sm font-medium text-gray-700">카테고리</label>
-            <DialogSelect
-              id="category"
-              label="카테고리"
-              value={category}
-              options={(isIncome ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((cat) => ({ value: cat, label: cat }))}
-              onChange={(selected) => setCategory(selected)}
-            />
-          </div>
-          </div>
-
-          {/* Footer */}
-          <ModalShell.Footer className="flex flex-shrink-0 gap-3">
-            <div className="flex flex-1 gap-3">
-              <button
-                type="button"
-                onClick={onClose}
-                className="flex-1 rounded-xl border-2 border-gray-200 px-4 py-3 font-medium text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2"
-              >
-                취소
-              </button>
-              <button
-                type="submit"
-                disabled={isUnchangedInEditMode}
-                className="flex-1 rounded-xl bg-blue-600 px-4 py-3 font-medium text-white transition-all hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-blue-300 disabled:hover:bg-blue-300"
-              >
-                {isEditMode ? '수정' : '기록하기'}
-              </button>
+          {/* Method & Category */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="method" className="mb-1.5 block text-[12.5px] font-semibold text-[#4E5968]">
+                결제수단
+              </label>
+              <DialogSelect
+                id="method"
+                label="결제수단"
+                value={method}
+                options={PAYMENT_METHOD_OPTIONS}
+                onChange={(selected) => setMethod(selected)}
+              />
             </div>
-          </ModalShell.Footer>
-        </form>
+
+            <div>
+              <label htmlFor="category" className="mb-1.5 block text-[12.5px] font-semibold text-[#4E5968]">
+                카테고리
+              </label>
+              <DialogSelect
+                id="category"
+                label="카테고리"
+                value={category}
+                showCategoryIcons
+                options={(isIncome ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).map((cat) => ({ value: cat, label: cat }))}
+                onChange={(selected) => setCategory(selected)}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <ModalShell.Footer className="flex flex-shrink-0 gap-2.5">
+          <Button variant="secondary" size="lg" onClick={onClose} className="flex-1">
+            취소
+          </Button>
+          <Button
+            type="submit"
+            variant={isIncome ? 'income' : 'primary'}
+            size="lg"
+            disabled={isUnchangedInEditMode}
+            className="flex-[1.6]"
+          >
+            {isEditMode ? '수정 완료' : '기록하기'}
+          </Button>
+        </ModalShell.Footer>
+      </form>
     </ModalShell>
   );
 }

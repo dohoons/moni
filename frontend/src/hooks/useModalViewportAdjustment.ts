@@ -10,14 +10,19 @@ interface UseModalViewportAdjustmentOptions {
 export function useModalViewportAdjustment({
   open,
   enabled = false,
-  bottomGap = 8,
-}: UseModalViewportAdjustmentOptions): CSSProperties | undefined {
+  bottomGap = 12,
+}: UseModalViewportAdjustmentOptions): { style?: CSSProperties; keyboardInset: number } {
   const { isMobile, keyboardInset } = useDialogViewport(open);
 
-  if (!enabled || !isMobile) return undefined;
+  if (!enabled || !isMobile) {
+    return { style: undefined, keyboardInset: 0 };
+  }
 
   return {
-    marginBottom: keyboardInset,
-    maxHeight: `calc(100dvh - ${bottomGap + keyboardInset}px - env(safe-area-inset-top, 0px))`,
+    keyboardInset,
+    style: {
+      marginBottom: keyboardInset,
+      maxHeight: `calc(100dvh - ${bottomGap + keyboardInset}px - var(--sat, 0px))`,
+    },
   };
 }

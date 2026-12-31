@@ -1,22 +1,23 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AnimatePresence, motion } from 'motion/react';
 import { overlay } from 'overlay-kit';
 import DetailEntry, { type Record as TransactionRecord } from '../components/DetailEntry';
 import ChangeHistoryModal from '../components/ChangeHistoryModal';
 import RecordListItem from '../components/RecordListItem';
 import SkeletonItem from '../components/SkeletonItem';
-import RefreshFab from '../components/RefreshFab';
 import ErrorState from '../components/ErrorState';
 import EmptyState from '../components/EmptyState';
 import { useRecordsController } from '../hooks/useRecordsController';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import { api } from '../services/api';
-import { formatDate } from '../lib/date';
+import { formatDate, getMonthRange } from '../lib/date';
 import type { ParsedInput } from '../lib/parser';
-import { getMonthRange } from '../lib/date';
 import { showAlert } from '../services/message-dialog';
 import YearMonthPickerModal from '../components/YearMonthPickerModal';
+import { Button, IconButton } from '../components/Button';
+import { PageReveal } from '../components/MotionPrimitives';
 
 const getCurrentYearMonth = () => {
   const now = new Date();
@@ -41,7 +42,6 @@ const MONTH_FETCH_LIMIT = 99999;
 const STICKY_TITLEBAR_GAP = 8;
 
 function Archive() {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const now = new Date();
@@ -61,13 +61,11 @@ function Archive() {
     return { year, month };
   });
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
   const monthSummaryRef = useRef<HTMLDivElement>(null);
-  const [stickyOffsets, setStickyOffsets] = useState(() => {
-    const titleBarBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 76;
-    return {
-      titleBarBottom,
-      dayHeadingTop: titleBarBottom + STICKY_TITLEBAR_GAP + 112,
-    };
+  const [stickyOffsets, setStickyOffsets] = useState({
+    titleBarBottom: 60,
+    dayHeadingTop: 184,
   });
 
   const {
@@ -87,7 +85,7 @@ function Archive() {
       });
       return response.data || [];
     },
-    staleTime: 5 * 60 * 1000, // 5분 캐시
+    staleTime: 5 * 60 * 1000,
   });
 
   const {
@@ -121,9 +119,11 @@ function Archive() {
   }, [yearMonth.year, yearMonth.month, searchParams, setSearchParams]);
 
   useEffect(() => {
+    const header = headerRef.current;
+    const summary = monthSummaryRef.current;
     const updateStickyOffsets = () => {
-      const titleBarBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 76;
-      const monthSummaryHeight = monthSummaryRef.current?.offsetHeight ?? 112;
+      const titleBarBottom = header?.getBoundingClientRect().bottom ?? 60;
+      const monthSummaryHeight = summary?.offsetHeight ?? 112;
 
       setStickyOffsets((prev) => {
         const next = {
@@ -141,9 +141,13 @@ function Archive() {
     };
 
     updateStickyOffsets();
+    const ro = new ResizeObserver(updateStickyOffsets);
+    if (header) ro.observe(header);
+    if (summary) ro.observe(summary);
     window.addEventListener('resize', updateStickyOffsets);
     window.addEventListener('orientationchange', updateStickyOffsets);
     return () => {
+      ro.disconnect();
       window.removeEventListener('resize', updateStickyOffsets);
       window.removeEventListener('orientationchange', updateStickyOffsets);
     };
@@ -158,6 +162,16 @@ function Archive() {
       groups[record.date].push(record);
     });
     return Object.entries(groups).sort(([a], [b]) => b.localeCompare(a));
+  }, [records]);
+
+  const { monthlyIncome, monthlyExpense, monthlyTotal } = useMemo(() => {
+    let income = 0;
+    let expense = 0;
+    records.forEach((r) => {
+      if (r.amount > 0) income += r.amount;
+      else expense += Math.abs(r.amount);
+    });
+    return { monthlyIncome: income, monthlyExpense: expense, monthlyTotal: income - expense };
   }, [records]);
 
   const handlePrevMonth = () => {
@@ -183,6 +197,7 @@ function Archive() {
       return { year: newYear, month: newMonth };
     });
   };
+
   const years = useMemo(() => {
     const recentYears = Array.from({ length: 7 }, (_, i) => defaultYear - i);
     if (recentYears.includes(yearMonth.year)) {
@@ -213,10 +228,6 @@ function Archive() {
     setYearMonth(selection);
   };
 
-  const monthlyTotal = useMemo(() => {
-    return records.reduce((sum, record) => sum + record.amount, 0);
-  }, [records]);
-
   const handleUpdate = async (id: string, parsed: Partial<ParsedInput>, date: string) => {
     const archiveQueryKey = ['archive', yearMonth.year, yearMonth.month] as const;
     await queryClient.cancelQueries({ queryKey: archiveQueryKey });
@@ -224,7 +235,6 @@ function Archive() {
     const targetRecord = currentRecords.find((record) => record.id === id);
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
 
-    // 원본 레코드 저장 (롤백용) + 낙관적 업데이트 즉시 반영
     queryClient.setQueryData<ArchiveRecord[]>(archiveQueryKey, (old = []) =>
       old.map(r => {
         if (r.id === id) {
@@ -250,19 +260,16 @@ function Archive() {
         await showAlert('오프라인 상태입니다. 동기화 대기열에 추가되었습니다.');
       }
 
-      // 저장 완료 후 로딩 상태 제거
       queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
         old.map(r => r.id === id ? { ...r, _isSaving: false, _original: undefined } : r)
       );
 
-      // 다른 월로 이동한 경우 데이터 다시 로딩
       if (!isDateInCurrentMonth(date, yearMonth)) {
         await loadRecords();
       }
     } catch (error) {
       console.error('Failed to update record:', error);
       await showAlert('기록 수정에 실패했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'));
-      // 실패 시 롤백
       queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
         old.map(r => r._original && r.id === id ? r._original : r)
       );
@@ -276,7 +283,6 @@ function Archive() {
     const targetRecord = currentRecords.find((record) => record.id === id);
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
 
-    // 원본 레코드 저장 (롤백용) + 로딩 상태 표시
     queryClient.setQueryData<ArchiveRecord[]>(archiveQueryKey, (old = []) =>
       old.map(r => r.id === id ? { ...r, _original: { ...r }, _isSaving: true } : r)
     );
@@ -288,14 +294,12 @@ function Archive() {
         await showAlert('오프라인 상태입니다. 동기화 대기열에 추가되었습니다.');
       }
 
-      // 성공 시 목록에서 완전히 제거
       queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
         old.filter(r => r.id !== id)
       );
     } catch (error) {
       console.error('Failed to delete record:', error);
       await showAlert('기록 삭제에 실패했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'));
-      // 실패 시 롤백
       queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
         old.map(r => r._original && r.id === id ? { ...r._original, _isSaving: false } : r)
       );
@@ -323,10 +327,6 @@ function Archive() {
       />
     ));
 
-  const handleRecordClick = (record: ArchiveRecord) => {
-    void openDetailEntry(record);
-  };
-
   const openHistoryModal = () =>
     overlay.openAsync<void>(({ isOpen, close, unmount }) => (
       <ChangeHistoryModal
@@ -338,141 +338,176 @@ function Archive() {
     ));
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <header className="fixed left-0 right-0 top-0 z-10 border-b border-gray-200 bg-white/95 backdrop-blur safe-area-top">
-        <div className="mx-auto max-w-2xl px-4 py-4 sm:px-6">
-          <div className="relative flex items-center justify-center">
-            <button
-              onClick={() => navigate('/')}
-              aria-label="뒤로가기"
-              className="absolute left-0 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+    <div className="min-h-[100dvh] bg-[#F2F4F6]">
+      <header ref={headerRef} className="clarity-header-glass safe-area-top fixed left-0 right-0 top-0 z-20">
+        <div className="safe-area-x mx-auto flex h-[3.5rem] max-w-2xl items-center justify-between sm:px-6">
+          <h1 className="text-[19px] font-extrabold tracking-[-0.03em] text-[#191F28]">월별 보기</h1>
+          <div className="-mr-1.5 flex items-center gap-0.5">
+            <IconButton
+              variant="ghost"
+              size="sm"
+              onClick={() => void handleManualRefresh()}
+              disabled={isRefreshing || (isFetching && !isPending) || isPending}
+              aria-label={isRefreshing || (isFetching && !isPending) ? '새로고침 중' : '새로고침'}
             >
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-            </button>
-            <h1 className="text-center text-xl font-bold text-gray-900 sm:text-2xl">월별 보기</h1>
-            <div className="absolute right-0 flex items-center gap-2">
-              <button
-                onClick={() => void openHistoryModal()}
-                aria-label="이력"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+              <motion.svg
+                animate={isRefreshing || (isFetching && !isPending) ? { rotate: 360 } : { rotate: 0 }}
+                transition={isRefreshing || (isFetching && !isPending) ? { repeat: Infinity, duration: 0.85, ease: 'linear' } : { duration: 0.25 }}
+                className="h-[18px] w-[18px]"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                aria-hidden="true"
               >
-                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l2.5 2.5m6.5-2.5a9 9 0 11-3.2-6.9" />
-                </svg>
-              </button>
-            </div>
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.9} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </motion.svg>
+            </IconButton>
+            <IconButton
+              variant="ghost"
+              size="sm"
+              onClick={() => void openHistoryModal()}
+              aria-label="이력"
+            >
+              <svg className="h-[19px] w-[19px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.85} d="M12 8v4l2.5 2.5m6.5-2.5a9 9 0 11-3.2-6.9" />
+              </svg>
+            </IconButton>
           </div>
         </div>
       </header>
 
       <main
-        className="mx-auto max-w-2xl px-4 safe-area-header pb-24 sm:px-6"
+        className="safe-area-header safe-area-main-bottom safe-area-x mx-auto max-w-2xl sm:px-6"
         onTouchStart={handleMainTouchStart}
         onTouchMove={handleMainTouchMove}
         onTouchEnd={handleMainTouchEnd}
         onTouchCancel={handleMainTouchEnd}
       >
-        {(pullDistance > 0 || (isRefreshing && refreshSource === 'pull')) && (
-          <div className="mb-3 flex justify-center">
-            <div className="rounded-full bg-white px-3 py-1 text-xs font-medium text-gray-600 shadow-sm">
-              {isRefreshing
-                ? '새로고침 중...'
-                : pullDistance >= 56
-                  ? '손을 놓으면 새로고침'
-                  : '아래로 당겨서 새로고침'}
+        <PageReveal>
+          <AnimatePresence>
+            {(pullDistance > 0 || (isRefreshing && refreshSource === 'pull')) && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="mb-3 flex justify-center overflow-hidden"
+              >
+                <div className="clarity-card flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-[#4E5968]">
+                  <span className={`block h-3.5 w-3.5 rounded-full border-2 border-[#3182F6] border-t-transparent ${isRefreshing ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isRefreshing ? '새로고침 중...' : pullDistance >= 56 ? '놓으면 새로고침' : '아래로 당겨서 새로고침'}
+                  </span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Sticky Month Selector + Income/Expense Summary Card */}
+          <div
+            ref={monthSummaryRef}
+            className="clarity-card-elevated sticky z-[10] mb-6 rounded-[24px] p-4"
+            style={{ top: `${stickyOffsets.titleBarBottom + STICKY_TITLEBAR_GAP}px` }}
+          >
+            <div className="flex items-center justify-between">
+              <IconButton variant="tonal" size="sm" onClick={handlePrevMonth} aria-label="이전달">
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M15 19l-7-7 7-7" />
+                </svg>
+              </IconButton>
+
+              <Button
+                variant="ghost"
+                size="md"
+                onClick={() => void openMonthPicker()}
+                className="h-auto flex-col gap-0.5 px-3 py-1"
+              >
+                <div className="flex items-center justify-center gap-1.5">
+                  <h2 className="text-[19px] font-extrabold tracking-[-0.03em] tabular-nums text-[#191F28]">
+                    {yearMonth.year}년 {yearMonth.month}월
+                  </h2>
+                  <svg className="h-4 w-4 text-[#8B95A1]" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="m6 9 6 6 6-6" />
+                  </svg>
+                </div>
+                <p className={`text-[13.5px] font-bold tabular-nums ${monthlyTotal >= 0 ? 'text-[#03B26C]' : 'text-[#4E5968]'}`}>
+                  순계 {monthlyTotal >= 0 ? '+' : ''}{monthlyTotal.toLocaleString()}원
+                </p>
+              </Button>
+
+              <IconButton variant="tonal" size="sm" onClick={handleNextMonth} aria-label="다음달">
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M9 5l7 7-7 7" />
+                </svg>
+              </IconButton>
+            </div>
+
+            <div className="mt-3.5 grid grid-cols-2 gap-2.5 border-t border-[#F2F4F6] pt-3">
+              <div className="rounded-[14px] bg-[#F7F8FA] px-3 py-2.5 text-center">
+                <span className="block text-[11px] font-semibold text-[#8B95A1]">수입</span>
+                <span className="mt-0.5 block text-[14.5px] font-bold tabular-nums text-[#03B26C]">
+                  +{monthlyIncome.toLocaleString()}원
+                </span>
+              </div>
+              <div className="rounded-[14px] bg-[#F7F8FA] px-3 py-2.5 text-center">
+                <span className="block text-[11px] font-semibold text-[#8B95A1]">지출</span>
+                <span className="mt-0.5 block text-[14.5px] font-bold tabular-nums text-[#191F28]">
+                  -{monthlyExpense.toLocaleString()}원
+                </span>
+              </div>
             </div>
           </div>
-        )}
 
-        <div
-          ref={monthSummaryRef}
-          className="sticky z-[2] mb-6 rounded-xl bg-white p-4 shadow-sm"
-          style={{ top: `${stickyOffsets.titleBarBottom + STICKY_TITLEBAR_GAP}px` }}
-        >
-          <div className="flex items-center justify-between">
-            <button
-              onClick={handlePrevMonth}
-              className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-            >
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={() => void openMonthPicker()}
-              className="rounded-lg px-4 py-1.5 text-center transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-            >
-              <div className="flex items-center justify-center gap-2">
-                <h2 className="text-2xl font-bold text-gray-900">
-                  {yearMonth.year}년 {yearMonth.month}월
-                </h2>
-                <span className="mt-1 text-xs text-gray-500" aria-hidden="true">▼</span>
-              </div>
-              <p className={`mt-1 text-sm font-medium ${monthlyTotal >= 0 ? 'text-emerald-600' : 'text-slate-700'}`}>
-                {monthlyTotal >= 0 ? '+' : ''}{monthlyTotal.toLocaleString()}원
-              </p>
-            </button>
-            <button
-              onClick={handleNextMonth}
-              className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-            >
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        {isPending ? (
-          <div className="space-y-6">
-            {[1, 2, 3].map((i) => (
-              <div key={i}>
-                <div className="mb-3 px-1">
-                  <div className="h-4 w-24 animate-pulse rounded bg-gray-200" />
+          {isPending ? (
+            <div className="space-y-5">
+              {[1, 2, 3].map((i) => (
+                <div key={i}>
+                  <div className="mb-2 px-1">
+                    <div className="skeleton-shimmer h-3.5 w-24 rounded-md" />
+                  </div>
+                  <div className="clarity-card divide-y divide-[#F2F4F6] overflow-hidden rounded-[22px]">
+                    {Array.from({ length: i % 2 + 2 }).map((_, j) => (
+                      <SkeletonItem key={j} />
+                    ))}
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  {Array.from({ length: i % 2 + 2 }).map((_, j) => (
-                    <SkeletonItem key={j} />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : error ? (
-          <ErrorState message={error.message} onRetry={() => void handleManualRefresh()} />
-        ) : records.length === 0 ? (
-          <EmptyState message="이달의 기록이 없습니다." />
-        ) : (
-          <div className="space-y-6">
-            {groupedRecords.map(([date, dateRecords]) => (
-              <div key={date}>
-                <div
-                  className="sticky z-[1] bg-gray-50 pb-3 pt-3"
-                  style={{ top: `${stickyOffsets.dayHeadingTop}px` }}
-                >
-                  <h4 className="px-1 text-sm font-semibold text-gray-500">{formatDate(date)}</h4>
-                </div>
-                <div className="space-y-2">
-                  {dateRecords.map((record) => {
-                    return (
-                      <RecordListItem
-                        key={record.id}
-                        record={record}
-                        onClick={handleRecordClick}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          ) : error ? (
+            <ErrorState message={error.message} onRetry={() => void handleManualRefresh()} />
+          ) : records.length === 0 ? (
+            <EmptyState message="이달의 기록이 없습니다" submessage="다른 월을 선택하거나 홈에서 기록을 추가해보세요" />
+          ) : (
+            <div className="space-y-5">
+              {groupedRecords.map(([date, dateRecords]) => {
+                const dailyNet = dateRecords.reduce((sum, r) => sum + r.amount, 0);
+                return (
+                  <div key={date}>
+                    <div
+                      className="sticky z-[5] -mx-1 mb-2 flex items-center justify-between bg-[#F2F4F6]/92 px-2 py-1.5 backdrop-blur-md"
+                      style={{ top: `${stickyOffsets.dayHeadingTop}px` }}
+                    >
+                      <h4 className="text-[12.5px] font-bold tracking-[-0.01em] text-[#4E5968]">{formatDate(date)}</h4>
+                      <span className={`text-[12px] font-semibold tabular-nums ${dailyNet > 0 ? 'text-[#03B26C]' : 'text-[#8B95A1]'}`}>
+                        {dailyNet > 0 ? '+' : ''}{dailyNet.toLocaleString()}원
+                      </span>
+                    </div>
+                    <div className="clarity-card divide-y divide-[#F2F4F6] overflow-hidden rounded-[22px]">
+                      {dateRecords.map((record) => (
+                        <RecordListItem
+                          key={record.id}
+                          record={record}
+                          onClick={(rec) => void openDetailEntry(rec)}
+                          isGrouped
+                        />
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </PageReveal>
       </main>
-
-      <RefreshFab isRefreshing={isRefreshing || (isFetching && !isPending)} isLoading={isPending} onRefresh={() => void handleManualRefresh()} />
     </div>
   );
 }

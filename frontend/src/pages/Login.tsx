@@ -1,6 +1,9 @@
 import { useState } from 'react';
+import { motion } from 'motion/react';
 import { useSearchParams } from 'react-router';
 import { startGoogleLogin } from '../services/auth';
+import { Button } from '../components/Button';
+import { EASE_OUT_EXPO } from '../components/MotionPrimitives';
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   cancelled: 'Google 로그인이 취소되었습니다.',
@@ -27,45 +30,50 @@ function Login() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100 px-4 py-12">
-      <div className="w-full max-w-md">
-        <div className="mb-8 text-center">
-          <h1 className="mb-2 text-4xl font-bold text-gray-900">Moni</h1>
-          <p className="text-gray-600">나만의 간단한 가계부</p>
+    <div className="safe-area-login flex min-h-[100dvh] flex-col items-center justify-center bg-[#F2F4F6]">
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.34, ease: EASE_OUT_EXPO }}
+        className="-mt-10 w-full max-w-[340px]"
+      >
+        <div className="mb-7 text-center">
+          <h1 className="text-[36px] font-extrabold leading-none tracking-[-0.04em] text-[#191F28]">
+            Moni
+          </h1>
+          <p className="mt-2.5 text-[14.5px] font-medium text-[#6B7684]">
+            나만의 간단한 가계부
+          </p>
         </div>
 
-        <div className="overflow-hidden rounded-2xl bg-white shadow-xl">
-          <div className="p-8">
-            <button
-              onClick={handleLogin}
-              disabled={loading}
-              className="w-full rounded-xl bg-blue-600 px-6 py-4 font-medium text-white transition-all hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-blue-400 disabled:opacity-70 md:py-3"
-            >
-              <span className="flex items-center justify-center gap-3">
-                <svg className="h-5 w-5" viewBox="0 0 18 18">
-                  <path d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209.838-.674 1.45-1.428 1.952v2.217h2.318c1.353-1.247 2.132-3.085 2.132-5.268 0-.537-.06-1.055-.17-1.542z" fill="#ffffff"/>
-                  <path d="M9 16.5c1.3 0 2.5-.428 3.416-1.163l-1.415-1.096c-.49.33-1.116.527-1.845.527-1.383 0-2.527-1.116-2.658-2.48H5.317v-1.21h4.325c.13 1.364 1.275 2.48 2.658 2.48.73 0 1.356-.197 1.845-.527l1.415 1.096c-.916.735-2.116 1.163-3.416 1.163z" fill="#ffffff"/>
-                  <path d="M5.317 9.25H3.137v1.21h2.18c-.13-1.364.275-2.48.658-2.48.73 0 1.356.197 1.845.527l1.415-1.096c-.916-.735-2.116-1.163-3.416-1.163z" fill="#ffffff"/>
-                  <path d="M9 3.178c1.483 0 2.82.508 3.416 1.366l1.415-1.096C12.193 2.208 10.69 1.66 9 1.66c-2.067 0-3.864.705-5.183 1.818l2.318 1.79c.57-.76 1.58-1.29 2.865-1.29z" fill="#ffffff"/>
+        <div className="clarity-card-elevated rounded-[24px] p-5">
+          {error && (
+            <div className="mb-3.5 rounded-[14px] bg-[#FFEBEE] px-4 py-3 text-center">
+              <p className="text-[13px] font-semibold text-[#E02E3D]">{error}</p>
+            </div>
+          )}
+
+          <Button
+            variant="primary"
+            size="xl"
+            fullWidth
+            loading={loading}
+            onClick={handleLogin}
+            leftIcon={
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white">
+                <svg className="h-3.5 w-3.5" viewBox="0 0 18 18" aria-hidden="true">
+                  <path d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209.838-.674 1.45-1.428 1.952v2.217h2.318c1.353-1.247 2.132-3.085 2.132-5.268 0-.537-.06-1.055-.17-1.542z" fill="#4285F4" />
+                  <path d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.258c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z" fill="#34A853" />
+                  <path d="M3.964 10.707A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.707V4.961H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.039l3.007-2.332z" fill="#FBBC05" />
+                  <path d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.961L3.964 7.293C4.672 5.163 6.656 3.58 9 3.58z" fill="#EA4335" />
                 </svg>
-                {loading ? 'Google 로그인으로 이동 중...' : 'Google로 계속하기'}
               </span>
-            </button>
-
-            {error && (
-              <div className="mt-4 rounded-lg bg-red-50 p-3 text-center">
-                <p className="text-sm font-medium text-red-800">{error}</p>
-              </div>
-            )}
-          </div>
-
-          <div className="bg-gray-50 px-8 py-4">
-            <p className="text-center text-xs text-gray-500">
-              1회 Google 인증 후 장기 세션이 안전하게 유지됩니다
-            </p>
-          </div>
+            }
+          >
+            {loading ? 'Google 로그인으로 이동 중...' : 'Google로 계속하기'}
+          </Button>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

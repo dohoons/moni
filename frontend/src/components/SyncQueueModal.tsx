@@ -5,6 +5,7 @@ import type { PendingRecord } from '../services/sync';
 import { showAlert, showConfirm } from '../services/message-dialog';
 import { getTodayDate } from '../lib/date';
 import ModalShell from './ModalShell';
+import { Button, IconButton } from './Button';
 
 interface SyncQueueModalProps {
   isOpen: boolean;
@@ -13,18 +14,10 @@ interface SyncQueueModalProps {
   onRecordsUpdated?: () => void;
 }
 
-/**
- * 동기화 대기열 관리 모달
- *
- * - 대기열 목록 표시
- * - 개별 작업 취소
- * - 전체 취소
- */
 function SyncQueueModal({ isOpen, onClose, onAfterClose, onRecordsUpdated }: SyncQueueModalProps) {
   const [records, setRecords] = useState(getPendingRecords());
   const [syncingIndex, setSyncingIndex] = useState<number | null>(null);
 
-  // 모달이 열릴 때마다 레코드 새로고침
   useEffect(() => {
     if (isOpen) {
       setRecords(getPendingRecords());
@@ -35,7 +28,6 @@ function SyncQueueModal({ isOpen, onClose, onAfterClose, onRecordsUpdated }: Syn
     setRecords(getPendingRecords());
   };
 
-  // 개별 동기화
   const handleSyncOne = async (index: number) => {
     if (!isOnline()) {
       await showAlert('오프라인 상태입니다. 네트워크 연결을 확인해주세요.');
@@ -68,7 +60,6 @@ function SyncQueueModal({ isOpen, onClose, onAfterClose, onRecordsUpdated }: Syn
         });
       }
 
-      // 성공하면 대기열에서 제거
       removePendingRecord(record.id);
       updateLastSyncTime();
       refreshRecords();
@@ -101,143 +92,54 @@ function SyncQueueModal({ isOpen, onClose, onAfterClose, onRecordsUpdated }: Syn
     }
   };
 
-  const getActionLabel = (action?: string) => {
+  const getActionBadge = (action?: string) => {
     switch (action) {
       case 'create':
-        return '새 기록';
+        return { label: '새 기록', cls: 'bg-[#E6F9F1] text-[#028A54]' };
       case 'update':
-        return '수정';
+        return { label: '수정', cls: 'bg-[#E8F3FF] text-[#1B64DA]' };
       case 'delete':
-        return '삭제';
+        return { label: '삭제', cls: 'bg-[#FFEBEE] text-[#E02E3D]' };
       default:
-        return '기록';
-    }
-  };
-
-  const getActionEmoji = (action?: string) => {
-    switch (action) {
-      case 'create':
-        return '➕';
-      case 'update':
-        return '✏️';
-      case 'delete':
-        return '🗑️';
-      default:
-        return '📝';
+        return { label: '기록', cls: 'bg-[#F2F4F6] text-[#4E5968]' };
     }
   };
 
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return '';
     const date = new Date(dateStr);
-    return `${date.getMonth() + 1}/${date.getDate()}`;
+    return `${date.getMonth() + 1}월 ${date.getDate()}일`;
   };
 
   const renderRecordDetails = (record: PendingRecord) => {
-    const { action, data } = record;
+    const { data } = record;
+    const amount = data.amount ?? 0;
 
-    if (action === 'delete') {
-      // 삭제 대상의 정보가 있으면 표시
-      if (data.amount !== undefined || data.memo || data.date) {
-        return (
-          <div className="space-y-1">
-            <div className="text-xs text-gray-500">
-              ID: <span className="font-mono">{record.id}</span>
-            </div>
-            {data.date && (
-              <div className="text-xs text-gray-600">
-                📅 {formatDate(data.date)}
-              </div>
-            )}
-            {data.amount !== undefined && (
-              <div className="text-xs text-gray-600">
-                💰 {data.amount > 0 ? '+' : ''}{data.amount?.toLocaleString()}원
-              </div>
-            )}
-            {data.memo && (
-              <div className="text-xs text-gray-600">
-                📝 {data.memo}
-              </div>
-            )}
-            {(data.category || data.method) && (
-              <div className="flex gap-2 text-xs">
-                {data.category && (
-                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">
-                    #{data.category}
-                  </span>
-                )}
-                {data.method && (
-                  <span className="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600">
-                    {data.method}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        );
-      }
-      // 정보가 없는 경우 (기존 데이터)
-      return (
-        <div className="text-xs text-gray-600">
-          <span className="font-mono text-gray-400">{record.id}</span>
-          <span className="ml-2">기록 삭제</span>
-        </div>
-      );
-    }
-
-    if (action === 'update') {
-      return (
-        <div className="space-y-1">
-          <div className="text-xs text-gray-500">
-            ID: <span className="font-mono">{record.id}</span>
-          </div>
-          {data.date && (
-            <div className="text-xs text-gray-600">
-              📅 {formatDate(data.date)}
-            </div>
-          )}
-          <div className="text-xs text-gray-600">
-            💰 {data.amount && data.amount > 0 ? '+' : ''}{data.amount?.toLocaleString() ?? 0}원
-          </div>
-          {data.memo && (
-            <div className="text-xs text-gray-600">
-              📝 {data.memo}
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    // create
     return (
-      <div className="space-y-1">
-        {data.date && (
-          <div className="text-xs text-gray-600">
-            📅 {formatDate(data.date)}
-          </div>
-        )}
-        <div className="text-xs text-gray-600">
-          💰 {data.amount && data.amount > 0 ? '+' : ''}{data.amount?.toLocaleString() ?? 0}원
+      <div className="space-y-1.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="truncate text-[14.5px] font-semibold text-[#191F28]">
+            {data.memo || (record.action === 'delete' ? '기록 삭제 요청' : '메모 없음')}
+          </p>
+          {data.amount !== undefined && (
+            <span className={`shrink-0 text-[14.5px] font-bold tabular-nums ${amount > 0 ? 'text-[#03B26C]' : 'text-[#191F28]'}`}>
+              {amount > 0 ? '+' : ''}{amount.toLocaleString()}원
+            </span>
+          )}
         </div>
-        {data.memo && (
-          <div className="text-xs text-gray-600">
-            📝 {data.memo}
-          </div>
-        )}
-        {(data.category || data.method) && (
-          <div className="flex gap-2 text-xs">
-            {data.category && (
-              <span className="rounded-full bg-blue-50 px-2 py-0.5 text-blue-700">
-                #{data.category}
-              </span>
-            )}
-            {data.method && (
-              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-gray-600">
-                {data.method}
-              </span>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[#6B7684]">
+          {data.date && <span className="tabular-nums">{formatDate(data.date)}</span>}
+          {data.category && (
+            <span className="rounded-[6px] bg-[#E8F3FF] px-1.5 py-0.5 font-medium text-[#1B64DA]">
+              {data.category}
+            </span>
+          )}
+          {data.method && (
+            <span className="rounded-[6px] bg-[#F2F4F6] px-1.5 py-0.5 font-medium text-[#4E5968]">
+              {data.method}
+            </span>
+          )}
+        </div>
       </div>
     );
   };
@@ -263,86 +165,85 @@ function SyncQueueModal({ isOpen, onClose, onAfterClose, onRecordsUpdated }: Syn
       adjustForViewport
       pullToClose
     >
-        <ModalShell.SheetHandle />
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-          <h2 className="text-lg font-semibold text-gray-900">
-            동기화 대기열 ({records.length}개)
+      <ModalShell.SheetHandle />
+      <div className="flex items-center justify-between border-b border-[#F2F4F6] px-5 pb-3.5 pt-2 sm:px-6 sm:py-4">
+        <div>
+          <h2 className="text-[17px] font-bold tracking-[-0.02em] text-[#191F28]">
+            동기화 대기열 <span className="tabular-nums text-[#3182F6]">({records.length})</span>
           </h2>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600"
-          >
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
+          <p className="mt-0.5 text-[12px] text-[#6B7684]">네트워크가 복구되면 자동으로 반영돼요</p>
         </div>
+        <IconButton
+          variant="tonal"
+          size="xs"
+          onClick={onClose}
+          aria-label="닫기"
+          className="rounded-full"
+        >
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </IconButton>
+      </div>
 
-        {/* Content */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-          {records.length === 0 ? (
-            <div className="py-8 text-center text-sm text-gray-500">
-              대기 중인 작업이 없습니다.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {records.map((record, index) => {
-                const isSyncing = syncingIndex === index;
-                return (
-                  <div
-                    key={record.id}
-                    className="flex items-start justify-between rounded-xl border border-gray-200 bg-gray-50 px-4 py-3"
-                  >
-                    <div className="flex-1">
-                      <div className="mb-2 flex items-center gap-2">
-                        <span className="text-sm">{getActionEmoji(record.action)}</span>
-                        <span className="text-sm font-semibold text-gray-900">
-                          {getActionLabel(record.action)}
-                        </span>
-                        <span className="text-xs text-gray-400">
-                          {formatTimestamp(record.timestamp)}
-                        </span>
-                      </div>
-                      {renderRecordDetails(record)}
+      <ModalShell.Body safeAreaBottom={records.length === 0} className="px-5 py-4">
+        {records.length === 0 ? (
+          <div className="rounded-[18px] bg-[#F7F8FA] py-10 text-center text-[13.5px] text-[#6B7684]">
+            대기 중인 작업이 없습니다.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {records.map((record, index) => {
+              const isSyncing = syncingIndex === index;
+              const badge = getActionBadge(record.action);
+              return (
+                <div
+                  key={record.id}
+                  className="rounded-[18px] bg-[#F7F8FA] p-4"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className={`rounded-[7px] px-2 py-0.5 text-[11px] font-semibold ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+                      <span className="text-[11.5px] tabular-nums text-[#8B95A1]">
+                        {formatTimestamp(record.timestamp)}
+                      </span>
                     </div>
-                    <div className="ml-3 mt-1 flex flex-col gap-2">
-                      <button
-                        onClick={() => handleSyncOne(index)}
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        loading={isSyncing}
                         disabled={isSyncing || !isOnline()}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                          isSyncing || !isOnline()
-                            ? 'cursor-not-allowed border border-gray-200 bg-gray-100 text-gray-400'
-                            : 'border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
-                        }`}
+                        onClick={() => handleSyncOne(index)}
                       >
-                        {isSyncing ? '동기화 중...' : '동기화'}
-                      </button>
-                      <button
+                        {isSyncing ? '동기화 중' : '동기화'}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="xs"
                         onClick={() => handleRemove(index)}
-                        className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 hover:text-red-600"
                       >
                         취소
-                      </button>
+                      </Button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        {records.length > 0 && (
-          <ModalShell.Footer>
-            <button
-              onClick={handleClearAll}
-              className="w-full rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-medium text-red-700 transition-colors hover:bg-red-100"
-            >
-              모두 취소
-            </button>
-          </ModalShell.Footer>
+                  {renderRecordDetails(record)}
+                </div>
+              );
+            })}
+          </div>
         )}
+      </ModalShell.Body>
+
+      {records.length > 0 && (
+        <ModalShell.Footer className="px-5">
+          <Button variant="weak-danger" size="lg" fullWidth onClick={handleClearAll}>
+            대기 작업 모두 취소
+          </Button>
+        </ModalShell.Footer>
+      )}
     </ModalShell>
   );
 }

@@ -1,13 +1,13 @@
 const SkeletonItem = () => (
-  <div className="flex items-center justify-between rounded-xl bg-white p-4 shadow-sm">
-    <div className="flex-1">
-      <div className="mb-1 h-5 w-32 animate-pulse rounded bg-gray-200" />
-      <div className="flex gap-2">
-        <div className="h-5 w-16 animate-pulse rounded-full bg-gray-200" />
-        <div className="h-5 w-12 animate-pulse rounded-full bg-gray-200" />
+  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+    <div className="flex min-w-0 flex-1 items-center gap-3.5">
+      <div className="skeleton-shimmer h-10 w-10 shrink-0 rounded-[14px]" />
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="skeleton-shimmer h-4 w-28 rounded-md" />
+        <div className="skeleton-shimmer h-3 w-20 rounded-md" />
       </div>
     </div>
-    <div className="ml-4 h-5 w-20 animate-pulse rounded bg-gray-200" />
+    <div className="skeleton-shimmer h-4 w-16 shrink-0 rounded-md" />
   </div>
 );
 

@@ -1,8 +1,10 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useEffectEvent, useRef } from 'react';
 import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { RemoveScroll } from 'react-remove-scroll';
 import { useModalViewportAdjustment } from '../hooks/useModalViewportAdjustment';
 import { usePullDownToClose } from '../hooks/usePullDownToClose';
+import { EASE_OUT_EXPO, SPRING_SHEET } from './MotionPrimitives';
 
 const modalStack: symbol[] = [];
 
@@ -22,6 +24,12 @@ const removeModal = (id: symbol) => {
 };
 
 const isTopModal = (id: symbol) => modalStack[modalStack.length - 1] === id;
+
+interface ModalShellContextValue {
+  keyboardOpen: boolean;
+}
+
+const ModalShellContext = createContext<ModalShellContextValue>({ keyboardOpen: false });
 
 interface ModalShellProps {
   open: boolean;
@@ -51,6 +59,10 @@ interface ModalSectionProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
 }
 
+interface ModalBodyProps extends ModalSectionProps {
+  safeAreaBottom?: boolean;
+}
+
 interface ModalFooterProps extends ModalSectionProps {
   safeArea?: boolean;
 }
@@ -73,17 +85,14 @@ function ModalShell({
   panelProps,
   allowPinchZoom = true,
   adjustForViewport = false,
-  viewportBottomGap = 8,
+  viewportBottomGap = 12,
   variant = 'custom',
   sheetZIndexClassName = 'z-50',
-  sheetBackdropClassName = 'bg-black/50',
+  sheetBackdropClassName = 'bg-[#191F28]/38 backdrop-blur-[5px]',
   sheetPanelMaxWidthClassName = 'sm:max-w-md',
-  sheetPanelMaxHeightClassName = 'max-h-[90dvh] sm:max-h-[calc(100vh-2rem)]',
+  sheetPanelMaxHeightClassName = 'max-h-[calc(100dvh-var(--sat,0px)-12px)] sm:max-h-[calc(100dvh-2.5rem)]',
   pullToClose = false,
 }: ModalShellProps) {
-  const EXIT_DURATION_MS = 150;
-  const [isRendered, setIsRendered] = useState(open);
-  const closeTimerRef = useRef<number | null>(null);
   const modalIdRef = useRef(Symbol('modal-shell'));
   const pullToCloseOptions = typeof pullToClose === 'boolean' ? { enabled: pullToClose } : pullToClose;
   const pullDownToClose = usePullDownToClose({
@@ -91,13 +100,10 @@ function ModalShell({
     enabled: open && (pullToCloseOptions?.enabled ?? false),
     threshold: pullToCloseOptions?.threshold,
   });
-  const runAfterClose = useEffectEvent(() => {
-    onAfterClose?.();
-  });
   const runEscClose = useEffectEvent(() => {
     (onEsc ?? onBackdropClick)();
   });
-  const viewportStyle = useModalViewportAdjustment({
+  const { style: viewportStyle, keyboardInset } = useModalViewportAdjustment({
     open,
     enabled: adjustForViewport,
     bottomGap: viewportBottomGap,
@@ -142,31 +148,6 @@ function ModalShell({
     };
   }, [open, closeOnEsc]);
 
-  useEffect(() => {
-    if (closeTimerRef.current !== null) {
-      window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-
-    if (open) {
-      setIsRendered(true);
-      return;
-    }
-
-    closeTimerRef.current = window.setTimeout(() => {
-      setIsRendered(false);
-      runAfterClose();
-      closeTimerRef.current = null;
-    }, EXIT_DURATION_MS);
-
-    return () => {
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-    };
-  }, [open]);
-
   const handlePanelClick: NonNullable<HTMLAttributes<HTMLDivElement>['onClick']> = (event) => {
     event.stopPropagation();
     panelOnClick?.(event);
@@ -197,85 +178,90 @@ function ModalShell({
     panelRef.current = node;
   };
 
-  if (!isRendered) return null;
-
-  const overlayMotionStyle: CSSProperties = {
-    opacity: open ? 1 : 0,
-    transition: `opacity ${EXIT_DURATION_MS}ms ease`,
-    pointerEvents: open ? 'auto' : 'none',
-    ...overlayStyle,
-  };
-
-  const panelMotionStyle: CSSProperties = {
-    opacity: open ? 1 : 0,
-    transform: open ? 'none' : 'translateY(24px)',
-    transition: `transform ${EXIT_DURATION_MS}ms ease, opacity ${EXIT_DURATION_MS}ms ease`,
-  };
   const mergedPanelStyle: CSSProperties | undefined =
     panelStyle || pullDownToClose.panelStyle || viewportStyle
       ? { ...panelStyle, ...pullDownToClose.panelStyle, ...viewportStyle }
       : undefined;
+
   const resolvedOverlayClassName =
     variant === 'sheet'
       ? joinClassNames(
-          'fixed inset-0 flex items-end justify-center p-0 sm:items-center sm:p-4',
+          'fixed inset-0 flex items-end justify-center overscroll-contain p-0 sm:items-center sm:p-4',
           sheetZIndexClassName,
           sheetBackdropClassName,
           overlayClassName
         )
       : overlayClassName ??
-        'fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4';
+        'fixed inset-0 z-50 flex items-end justify-center overscroll-contain bg-[#191F28]/38 backdrop-blur-[5px] p-0 sm:items-center sm:p-4';
+
   const resolvedPanelClassName =
     variant === 'sheet'
       ? joinClassNames(
-          'flex w-full max-w-none flex-col rounded-t-2xl bg-white shadow-xl sm:rounded-2xl',
+          'clarity-sheet-surface flex w-full max-w-none flex-col overflow-hidden rounded-t-[26px] sm:rounded-[26px]',
           sheetPanelMaxHeightClassName,
           sheetPanelMaxWidthClassName,
           panelClassName
         )
-      : panelClassName ?? 'w-full max-w-none rounded-t-2xl bg-white shadow-xl sm:max-w-md sm:rounded-2xl';
+      : panelClassName ??
+        'clarity-sheet-surface w-full max-w-none overflow-hidden rounded-t-[26px] sm:max-w-md sm:rounded-[26px]';
 
   return (
-    <RemoveScroll enabled={open} allowPinchZoom={allowPinchZoom}>
-      <div className={resolvedOverlayClassName} style={overlayMotionStyle} onClick={open ? onBackdropClick : undefined}>
-        <div className="flex w-full justify-center" style={panelMotionStyle}>
-          <div
-            {...restPanelProps}
-            className={panelExtraClassName ? `${resolvedPanelClassName} ${panelExtraClassName}` : resolvedPanelClassName}
-            ref={setPanelRef}
-            style={mergedPanelStyle}
-            onClick={handlePanelClick}
-            onTouchStart={handlePanelTouchStart}
-            onTouchMove={handlePanelTouchMove}
-            onTouchEnd={handlePanelTouchEnd}
-            onTouchCancel={handlePanelTouchCancel}
-          >
-            {children}
-          </div>
-        </div>
-      </div>
-    </RemoveScroll>
+    <ModalShellContext.Provider value={{ keyboardOpen: keyboardInset > 0 }}>
+      <AnimatePresence onExitComplete={() => onAfterClose?.()}>
+        {open && (
+          <RemoveScroll enabled={open} allowPinchZoom={allowPinchZoom}>
+            <motion.div
+              key="modal-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+              className={resolvedOverlayClassName}
+              style={overlayStyle}
+              onClick={open ? onBackdropClick : undefined}
+            >
+              <motion.div
+                key="modal-panel-wrapper"
+                initial={{ opacity: 0, y: 40, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 34, scale: 0.985 }}
+                transition={SPRING_SHEET}
+                className="flex w-full justify-center"
+              >
+                <div
+                  {...restPanelProps}
+                  className={panelExtraClassName ? `${resolvedPanelClassName} ${panelExtraClassName}` : resolvedPanelClassName}
+                  ref={setPanelRef}
+                  style={mergedPanelStyle}
+                  onClick={handlePanelClick}
+                  onTouchStart={handlePanelTouchStart}
+                  onTouchMove={handlePanelTouchMove}
+                  onTouchEnd={handlePanelTouchEnd}
+                  onTouchCancel={handlePanelTouchCancel}
+                >
+                  {children}
+                </div>
+              </motion.div>
+            </motion.div>
+          </RemoveScroll>
+        )}
+      </AnimatePresence>
+    </ModalShellContext.Provider>
   );
 }
 
 const ModalHeader = ({ children, className, ...props }: ModalSectionProps) => (
-  <div {...props} className={joinClassNames('border-b border-gray-200 px-6 py-4', className)}>
+  <div {...props} className={joinClassNames('border-b border-[#F2F4F6] px-5 py-4 sm:px-6', className)}>
     {children}
   </div>
 );
 
-const ModalBody = ({ children, className, ...props }: ModalSectionProps) => (
-  <div {...props} className={joinClassNames('min-h-0 flex-1 overflow-y-auto px-6 py-4', className)}>
-    {children}
-  </div>
-);
-
-const ModalFooter = ({ children, className, safeArea = true, ...props }: ModalFooterProps) => (
+const ModalBody = ({ children, className, safeAreaBottom = false, ...props }: ModalBodyProps) => (
   <div
     {...props}
     className={joinClassNames(
-      'border-t border-gray-200 px-6 pt-4 sm:py-4',
-      safeArea ? 'pb-[max(1rem,env(safe-area-inset-bottom,0px))]' : undefined,
+      'min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6',
+      safeAreaBottom && 'safe-area-sheet-body',
       className
     )}
   >
@@ -283,9 +269,29 @@ const ModalFooter = ({ children, className, safeArea = true, ...props }: ModalFo
   </div>
 );
 
+const ModalFooter = ({ children, className, safeArea = true, ...props }: ModalFooterProps) => {
+  const { keyboardOpen } = useContext(ModalShellContext);
+  return (
+    <div
+      {...props}
+      className={joinClassNames(
+        'border-t border-[#F2F4F6] bg-white px-5 pt-3.5 sm:px-6 sm:py-4',
+        safeArea
+          ? keyboardOpen
+            ? 'pb-3.5'
+            : 'pb-[max(1rem,calc(0.5rem+var(--sab,0px)))]'
+          : 'pb-4',
+        className
+      )}
+    >
+      {children}
+    </div>
+  );
+};
+
 const ModalSheetHandle = ({ className, ...props }: Omit<HTMLAttributes<HTMLDivElement>, 'children'>) => (
-  <div {...props} className={joinClassNames('flex justify-center px-6 pb-1 pt-3 sm:hidden', className)}>
-    <div className="h-1.5 w-10 rounded-full bg-gray-300" />
+  <div {...props} className={joinClassNames('flex justify-center px-6 pb-1.5 pt-2.5 sm:hidden', className)}>
+    <div className="h-[4px] w-9 rounded-full bg-[#D1D6DB]" />
   </div>
 );
 

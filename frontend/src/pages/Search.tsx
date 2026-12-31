@@ -1,12 +1,15 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
 import { overlay } from 'overlay-kit';
 import DetailEntry, { type Record as TransactionRecord } from '../components/DetailEntry';
 import RecordListItem from '../components/RecordListItem';
+import EmptyState from '../components/EmptyState';
 import { useRecordsController } from '../hooks/useRecordsController';
 import { api } from '../services/api';
+import { formatDate } from '../lib/date';
 import { showAlert } from '../services/message-dialog';
 import type { ParsedInput } from '../lib/parser';
+import { Button } from '../components/Button';
+import { PageReveal } from '../components/MotionPrimitives';
 
 type SearchRecord = TransactionRecord & {
   _isSaving?: boolean;
@@ -16,7 +19,6 @@ type SearchRecord = TransactionRecord & {
 const PAGE_SIZE = 40;
 
 function Search() {
-  const navigate = useNavigate();
   const { updateRecord, deleteRecord, toSnapshot } = useRecordsController();
 
   const [queryInput, setQueryInput] = useState('');
@@ -26,9 +28,8 @@ function Search() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [titleBarBottom, setTitleBarBottom] = useState(() => {
-    return document.querySelector('header')?.getBoundingClientRect().bottom ?? 76;
-  });
+  const headerRef = useRef<HTMLElement>(null);
+  const [titleBarBottom, setTitleBarBottom] = useState(60);
 
   const observerTarget = useRef<HTMLDivElement>(null);
 
@@ -123,15 +124,19 @@ function Search() {
   }, [cursor, loadingMore]);
 
   useEffect(() => {
+    const header = headerRef.current;
     const updateTitleBarBottom = () => {
-      const nextBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 76;
+      const nextBottom = header?.getBoundingClientRect().bottom ?? 60;
       setTitleBarBottom((prev) => (Math.abs(prev - nextBottom) > 0.5 ? nextBottom : prev));
     };
 
     updateTitleBarBottom();
+    const ro = header ? new ResizeObserver(updateTitleBarBottom) : null;
+    if (header && ro) ro.observe(header);
     window.addEventListener('resize', updateTitleBarBottom);
     window.addEventListener('orientationchange', updateTitleBarBottom);
     return () => {
+      ro?.disconnect();
       window.removeEventListener('resize', updateTitleBarBottom);
       window.removeEventListener('orientationchange', updateTitleBarBottom);
     };
@@ -142,14 +147,11 @@ function Search() {
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
 
     setRecords((old) =>
-      old.map((record) => (record.id === id ? { ...record, _original: { ...record }, _isSaving: true } : record))
-    );
-
-    setRecords((old) =>
       old.map((record) =>
         record.id === id
           ? {
               ...record,
+              _original: { ...record },
               amount: parsed.amount !== undefined ? parsed.amount : record.amount,
               memo: parsed.memo !== undefined ? parsed.memo || '' : record.memo,
               method: parsed.method !== undefined ? parsed.method : record.method,
@@ -244,10 +246,6 @@ function Search() {
       />
     ));
 
-  const handleRecordClick = (record: SearchRecord) => {
-    void openDetailEntry({ editRecord: record });
-  };
-
   const groupedRecords = useMemo(() => {
     const groups: { [key: string]: SearchRecord[] } = {};
     records.forEach((record) => {
@@ -260,118 +258,124 @@ function Search() {
     return Object.entries(groups).sort(([a], [b]) => b.localeCompare(a));
   }, [records]);
 
+  const resultTotal = useMemo(() => records.reduce((sum, r) => sum + r.amount, 0), [records]);
+
   return (
-    <div className="min-h-screen bg-gray-50">
-      <header className="fixed left-0 right-0 top-0 z-10 border-b border-gray-200 bg-white/95 backdrop-blur safe-area-top">
-        <div className="mx-auto max-w-2xl px-4 py-4 sm:px-6">
-          <div className="relative flex items-center justify-center">
-            <button
-              onClick={() => navigate('/')}
-              aria-label="뒤로가기"
-              className="absolute left-0 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-            >
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-            </button>
-            <h1 className="text-center text-xl font-bold text-gray-900 sm:text-2xl">검색</h1>
-            <div className="absolute right-0 h-10 w-10" aria-hidden="true" />
-          </div>
+    <div className="min-h-[100dvh] bg-[#F2F4F6]">
+      <header ref={headerRef} className="clarity-header-glass safe-area-top fixed left-0 right-0 top-0 z-20">
+        <div className="safe-area-x mx-auto flex h-[3.5rem] max-w-2xl items-center justify-between sm:px-6">
+          <h1 className="text-[19px] font-extrabold tracking-[-0.03em] text-[#191F28]">검색</h1>
+          {searchedQuery && records.length > 0 && (
+            <span className="rounded-[9px] bg-[#E8F3FF] px-2.5 py-1 text-[12px] font-semibold tabular-nums text-[#1B64DA]">
+              {records.length}건 · {resultTotal >= 0 ? '+' : ''}{resultTotal.toLocaleString()}원
+            </span>
+          )}
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl px-4 safe-area-header pb-24 sm:px-6">
-        <section
-          className="sticky z-[2] mb-6 -mx-1 bg-gray-50 px-1 pb-2"
-          style={{ top: `${titleBarBottom + 8}px` }}
-        >
-          <form
-            className="flex items-center gap-2 rounded-xl bg-white p-3 shadow-sm"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void executeSearch(queryInput);
-            }}
+      <main className="safe-area-header safe-area-main-bottom safe-area-x mx-auto max-w-2xl sm:px-6">
+        <PageReveal>
+          <section
+            className="sticky z-[10] -mx-1 mb-6 bg-[#F2F4F6]/94 px-1 pb-2 pt-0.5 backdrop-blur-md"
+            style={{ top: `${titleBarBottom + 4}px` }}
           >
-            <input
-              type="text"
-              value={queryInput}
-              onChange={(e) => setQueryInput(e.target.value)}
-              placeholder="메모 검색"
-              className="h-10 flex-1 rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-900 outline-none transition-all placeholder:text-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-            />
-            <button
-              type="submit"
-              className="inline-flex h-10 items-center justify-center rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-all hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+            <form
+              className="clarity-card-elevated flex items-center gap-2 rounded-[20px] p-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void executeSearch(queryInput);
+              }}
             >
-              검색
-            </button>
-          </form>
-        </section>
-
-        {!searchedQuery && !loading && (
-          <div className="rounded-xl bg-white p-6 text-center shadow-sm">
-            <p className="text-sm text-gray-500">메모 검색어를 입력한 뒤 검색 버튼을 눌러주세요.</p>
-          </div>
-        )}
-
-        {loading && (
-          <div className="rounded-xl bg-white p-6 text-center shadow-sm">
-            <p className="text-sm text-gray-500">검색 중...</p>
-          </div>
-        )}
-
-        {!loading && error && (
-          <div className="rounded-xl bg-white p-6 text-center shadow-sm">
-            <p className="text-sm text-red-500">{error}</p>
-            <button
-              onClick={() => void executeSearch(searchedQuery || queryInput)}
-              className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-all hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-            >
-              다시 시도
-            </button>
-          </div>
-        )}
-
-        {!loading && !error && searchedQuery && records.length === 0 && (
-          <div className="rounded-xl bg-white p-6 text-center shadow-sm">
-            <p className="text-sm text-gray-500">일치하는 기록이 없습니다.</p>
-          </div>
-        )}
-
-        {!loading && records.length > 0 && (
-          <section>
-            <div className="mb-4 mt-6 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-gray-900">
-                "{searchedQuery}" 검색 결과
-              </h2>
-              <span className="text-xs text-gray-500">{records.length}건</span>
-            </div>
-
-            <div className="space-y-6">
-              {groupedRecords.map(([date, dateRecords]) => (
-                <div key={date}>
-                  <h3 className="mb-3 px-1 text-sm font-semibold text-gray-500">{date}</h3>
-                  <div className="space-y-2">
-                    {dateRecords.map((record) => (
-                      <RecordListItem
-                        key={record.id}
-                        record={record}
-                        onClick={handleRecordClick}
-                        variant="archive"
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div ref={observerTarget} className="h-10" />
-
-            {loadingMore && (
-              <div className="py-3 text-center text-sm text-gray-500">더 불러오는 중...</div>
-            )}
+              <div className="relative flex flex-1 items-center">
+                <svg className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#8B95A1]" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" strokeWidth={2} />
+                  <path strokeLinecap="round" strokeWidth={2} d="m20 20-4.2-4.2" />
+                </svg>
+                <input
+                  type="text"
+                  value={queryInput}
+                  onChange={(e) => setQueryInput(e.target.value)}
+                  placeholder="메모 키워드 입력 (예: 커피, 점심)"
+                  className="h-11 w-full rounded-[13px] border border-transparent bg-[#F2F4F6] pl-10 pr-3 text-[15px] font-medium text-[#191F28] outline-none transition-all placeholder:font-normal placeholder:text-[#8B95A1] focus:border-[#3182F6] focus:bg-white focus:ring-[3px] focus:ring-[#3182F6]/12"
+                />
+              </div>
+              <Button type="submit" variant="primary" size="md" className="h-11 px-4">
+                검색
+              </Button>
+            </form>
           </section>
-        )}
+
+          {!searchedQuery && !loading && (
+            <EmptyState
+              message="어떤 소비를 찾고 계신가요?"
+              submessage="메모 키워드를 입력하면 전체 기록에서 바로 찾아드려요"
+            />
+          )}
+
+          {loading && (
+            <div className="clarity-card rounded-[24px] p-10 text-center">
+              <div className="mx-auto mb-3 h-6 w-6 animate-spin rounded-full border-2 border-[#3182F6] border-t-transparent" />
+              <p className="text-[13.5px] font-medium text-[#6B7684]">기록을 검색하고 있어요...</p>
+            </div>
+          )}
+
+          {!loading && error && (
+            <div className="clarity-card rounded-[24px] p-8 text-center">
+              <p className="text-[14px] font-semibold text-[#F04452]">{error}</p>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => void executeSearch(searchedQuery || queryInput)}
+                className="mt-4"
+              >
+                다시 시도
+              </Button>
+            </div>
+          )}
+
+          {!loading && !error && searchedQuery && records.length === 0 && (
+            <EmptyState
+              message={`"${searchedQuery}" 일치 기록 없음`}
+              submessage="다른 키워드로 다시 검색해보세요"
+            />
+          )}
+
+          {!loading && records.length > 0 && (
+            <section>
+              <div className="mb-3 flex items-center justify-between px-1">
+                <h2 className="text-[13.5px] font-bold text-[#4E5968]">
+                  “{searchedQuery}” 검색 결과
+                </h2>
+                <span className="text-[12px] font-semibold tabular-nums text-[#8B95A1]">{records.length}건</span>
+              </div>
+
+              <div className="space-y-5">
+                {groupedRecords.map(([date, dateRecords]) => (
+                  <div key={date}>
+                    <h3 className="mb-2 px-2 text-[12.5px] font-bold text-[#4E5968]">{formatDate(date)}</h3>
+                    <div className="clarity-card divide-y divide-[#F2F4F6] overflow-hidden rounded-[22px]">
+                      {dateRecords.map((record) => (
+                        <RecordListItem
+                          key={record.id}
+                          record={record}
+                          onClick={(rec) => void openDetailEntry({ editRecord: rec })}
+                          variant="archive"
+                          isGrouped
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div ref={observerTarget} className="h-10" />
+
+              {loadingMore && (
+                <div className="py-3 text-center text-[13px] font-medium text-[#8B95A1]">더 불러오는 중...</div>
+              )}
+            </section>
+          )}
+        </PageReveal>
       </main>
     </div>
   );

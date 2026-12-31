@@ -9,6 +9,7 @@ import {
 } from '../services/change-history';
 import { showAlert, showConfirm } from '../services/message-dialog';
 import ModalShell from './ModalShell';
+import { Button, IconButton } from './Button';
 
 interface ChangeHistoryModalProps {
   isOpen: boolean;
@@ -72,10 +73,10 @@ function ChangeHistoryModal({ isOpen, onClose, onAfterClose, onRestore }: Change
     }
   };
 
-  const renderActionLabel = (action: ChangeHistoryEntry['action']) => {
-    if (action === 'create') return '추가';
-    if (action === 'update') return '수정';
-    return '삭제';
+  const renderActionStyle = (action: ChangeHistoryEntry['action']) => {
+    if (action === 'create') return { label: '추가', cls: 'bg-[#E6F9F1] text-[#028A54]' };
+    if (action === 'update') return { label: '수정', cls: 'bg-[#E8F3FF] text-[#1B64DA]' };
+    return { label: '삭제', cls: 'bg-[#FFEBEE] text-[#E02E3D]' };
   };
 
   const formatFieldValue = (field: HistoryField, value: unknown) => {
@@ -112,7 +113,7 @@ function ChangeHistoryModal({ isOpen, onClose, onAfterClose, onRestore }: Change
       .map((field) => {
         const beforeValue = formatFieldValue(field, entry.before?.[field]);
         const afterValue = formatFieldValue(field, entry.after?.[field]);
-        return `${HISTORY_FIELD_LABELS[field]}: ${beforeValue} -> ${afterValue}`;
+        return `${HISTORY_FIELD_LABELS[field]}: ${beforeValue} → ${afterValue}`;
       });
   };
 
@@ -135,125 +136,112 @@ function ChangeHistoryModal({ isOpen, onClose, onAfterClose, onRestore }: Change
       pullToClose
     >
       <ModalShell.SheetHandle />
-      <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-        <h3 className="text-lg font-semibold text-gray-900">변경 이력</h3>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleClear}
-            className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
-          >
-            전체 삭제
-          </button>
-          <button
-            type="button"
+      <div className="flex items-center justify-between border-b border-[#F2F4F6] px-5 pb-3.5 pt-2 sm:px-6 sm:py-4">
+        <div>
+          <h3 className="text-[17px] font-bold tracking-[-0.02em] text-[#191F28]">변경 이력</h3>
+          <p className="mt-0.5 text-[12px] text-[#6B7684]">최근 편집 내역을 한 번에 복원할 수 있어요</p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {formattedEntries.length > 0 && (
+            <Button variant="weak-danger" size="xs" onClick={handleClear}>
+              전체 삭제
+            </Button>
+          )}
+          <IconButton
+            variant="tonal"
+            size="xs"
             onClick={onClose}
-            className="rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+            aria-label="닫기"
+            className="rounded-full"
           >
-            닫기
-          </button>
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </IconButton>
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-4 sm:px-6">
+      <ModalShell.Body safeAreaBottom className="space-y-2.5 px-5 py-4">
         {formattedEntries.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-gray-300 px-4 py-8 text-center text-sm text-gray-500">
+          <div className="rounded-[18px] bg-[#F7F8FA] px-4 py-10 text-center text-[13.5px] text-[#6B7684]">
             저장된 변경 이력이 없습니다.
           </div>
         ) : (
-          formattedEntries.map((entry) => (
-            <div key={entry.id} className="rounded-xl border border-gray-200 bg-gray-50 p-3">
-              <div className="mb-2 flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="rounded-full bg-white px-2 py-0.5 text-xs font-medium text-gray-700 ring-1 ring-gray-200">
-                    {renderActionLabel(entry.action)}
-                  </span>
-                  <p className="text-xs text-gray-500">{formatHistoryDate(entry.createdAt)}</p>
+          formattedEntries.map((entry) => {
+            const actionStyle = renderActionStyle(entry.action);
+            const amount = entry.after?.amount ?? entry.before?.amount ?? 0;
+            return (
+              <div key={entry.id} className="rounded-[18px] bg-[#F7F8FA] p-4">
+                <div className="mb-2.5 flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className={`rounded-[7px] px-2 py-0.5 text-[11px] font-semibold ${actionStyle.cls}`}>
+                      {actionStyle.label}
+                    </span>
+                    <p className="text-[12px] tabular-nums text-[#8B95A1]">{formatHistoryDate(entry.createdAt)}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <IconButton
+                      variant="weak-danger"
+                      size="xs"
+                      onClick={() => void handleDeleteEntry(entry)}
+                      disabled={restoringId === entry.id || deletingId === entry.id}
+                      aria-label="변경 이력 삭제"
+                      title="삭제"
+                    >
+                      {deletingId === entry.id ? (
+                        <span className="block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                      ) : (
+                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeWidth={2}
+                            d="M6 7h12m-9 0V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-8 0 1 12a1 1 0 0 0 1 .917h6a1 1 0 0 0 1-.917L17 7M10 11v6m4-6v6"
+                          />
+                        </svg>
+                      )}
+                    </IconButton>
+                    <Button
+                      variant="weak-primary"
+                      size="xs"
+                      loading={restoringId === entry.id}
+                      onClick={() => void handleRestore(entry)}
+                      disabled={!canRestore(entry) || restoringId === entry.id || deletingId === entry.id}
+                      aria-label="변경 이력 복원"
+                      title="복원"
+                      leftIcon={
+                        <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M9 14 4 9l5-5" />
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M4 9h8a6 6 0 1 1 0 12h-1" />
+                        </svg>
+                      }
+                    >
+                      복원
+                    </Button>
+                  </div>
                 </div>
-                <div className="shrink-0 flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteEntry(entry)}
-                    disabled={restoringId === entry.id || deletingId === entry.id}
-                    aria-label="변경 이력 삭제"
-                    title="삭제"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-200 bg-white text-red-700 transition-colors hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:border-red-100 disabled:text-red-300"
-                  >
-                    {deletingId === entry.id ? (
-                      <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-                        <path
-                          className="opacity-90"
-                          fill="currentColor"
-                          d="M4 12a8 8 0 0 1 8-8v3a5 5 0 0 0-5 5H4Z"
-                        />
-                      </svg>
-                    ) : (
-                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M6 7h12m-9 0V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-8 0 1 12a1 1 0 0 0 1 .917h6a1 1 0 0 0 1-.917L17 7M10 11v6m4-6v6"
-                        />
-                      </svg>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleRestore(entry)}
-                    disabled={!canRestore(entry) || restoringId === entry.id || deletingId === entry.id}
-                    aria-label="변경 이력 복원"
-                    title="복원"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-blue-300"
-                  >
-                    {restoringId === entry.id ? (
-                      <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-                        <path
-                          className="opacity-90"
-                          fill="currentColor"
-                          d="M4 12a8 8 0 0 1 8-8v3a5 5 0 0 0-5 5H4Z"
-                        />
-                      </svg>
-                    ) : (
-                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M9 14 4 9l5-5"
-                        />
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M4 9h8a6 6 0 1 1 0 12h-1"
-                        />
-                      </svg>
-                    )}
-                  </button>
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="truncate text-[14.5px] font-semibold text-[#191F28]">
+                    {entry.after?.memo || entry.before?.memo || '(메모 없음)'}
+                  </p>
+                  <p className={`shrink-0 text-[14.5px] font-bold tabular-nums ${amount > 0 ? 'text-[#03B26C]' : 'text-[#191F28]'}`}>
+                    {amount > 0 ? '+' : ''}{amount.toLocaleString()}원
+                  </p>
                 </div>
+                {entry.action === 'update' && getFieldDiffLines(entry).length > 0 ? (
+                  <div className="mt-2 space-y-1 rounded-[12px] bg-white px-3 py-2 text-[12px] text-[#4E5968]">
+                    {getFieldDiffLines(entry).map((line) => (
+                      <p key={line} className="tabular-nums">{line}</p>
+                    ))}
+                  </div>
+                ) : entry.changedFields.length > 0 ? (
+                  <p className="mt-1.5 text-[12px] text-[#6B7684]">변경 필드: {entry.changedFields.join(', ')}</p>
+                ) : null}
               </div>
-              <p className="text-sm font-medium text-gray-900">
-                {entry.after?.memo || entry.before?.memo || '(메모 없음)'}
-              </p>
-              <p className="mt-1 text-sm font-semibold text-gray-700">
-                {(entry.after?.amount ?? entry.before?.amount ?? 0).toLocaleString()}원
-              </p>
-              {entry.action === 'update' && getFieldDiffLines(entry).length > 0 ? (
-                <div className="mt-1 space-y-1 text-xs text-gray-500">
-                  {getFieldDiffLines(entry).map((line) => (
-                    <p key={line}>{line}</p>
-                  ))}
-                </div>
-              ) : entry.changedFields.length > 0 ? (
-                <p className="mt-1 text-xs text-gray-500">변경: {entry.changedFields.join(', ')}</p>
-              ) : null}
-            </div>
-          ))
+            );
+          })
         )}
-      </div>
+      </ModalShell.Body>
     </ModalShell>
   );
 }

@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { WEEKDAYS } from '../constants';
 import { getTodayDate, isValidDateString } from '../lib/date';
 import ModalShell from './ModalShell';
+import { Button, IconButton } from './Button';
+import { SPRING_SNAPPY } from './MotionPrimitives';
 
 interface DatePickerModalProps {
   isOpen: boolean;
@@ -114,79 +117,68 @@ function DatePickerModal({
       onBackdropClick={onClose}
       variant="sheet"
       sheetZIndexClassName="z-[70]"
-      sheetBackdropClassName="bg-black/45"
+      sheetBackdropClassName="bg-[#191F28]/40 backdrop-blur-[5px]"
       sheetPanelMaxWidthClassName="sm:max-w-sm"
-      sheetPanelMaxHeightClassName="max-h-[85dvh]"
       pullToClose
     >
-      <ModalShell.SheetHandle className="px-5" />
-      <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-        <h3 className="text-base font-semibold text-gray-900">날짜 선택</h3>
-        <button
-          type="button"
-          onClick={() => onSelect(today)}
-          className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus:ring-offset-2"
-        >
+      <ModalShell.SheetHandle />
+      <div className="flex items-center justify-between border-b border-[#F2F4F6] px-5 pb-3.5 pt-2 sm:px-6 sm:py-4">
+        <h3 className="text-[17px] font-bold tracking-[-0.02em] text-[#191F28]">날짜 선택</h3>
+        <Button variant="weak-primary" size="xs" onClick={() => onSelect(today)}>
           오늘
-        </button>
+        </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        <div className="mb-3 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={handlePrevMonth}
-            aria-label="이전 달"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 text-gray-700 transition-colors hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+        <div className="mb-4 flex items-center justify-between">
+          <IconButton variant="tonal" size="sm" onClick={handlePrevMonth} aria-label="이전 달">
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M15 19l-7-7 7-7" />
             </svg>
-          </button>
+          </IconButton>
 
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => setIsYearMonthMode((prev) => !prev)}
             aria-expanded={isYearMonthMode}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-base font-semibold text-gray-900 transition-colors hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="text-[16px] font-bold tracking-[-0.02em] tabular-nums text-[#191F28]"
+            rightIcon={
+              <svg
+                className={`h-4 w-4 text-[#8B95A1] transition-transform duration-200 ${isYearMonthMode ? 'rotate-180' : ''}`}
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                aria-hidden="true"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="m6 9 6 6 6-6" />
+              </svg>
+            }
           >
-            <span>
-              {view.year}년 {view.month}월
-            </span>
-            <span
-              aria-hidden="true"
-              className={`text-xs text-gray-500 transition-transform ${isYearMonthMode ? 'rotate-180' : ''}`}
-            >
-              ▼
-            </span>
-          </button>
+            {view.year}년 {view.month}월
+          </Button>
 
-          <button
-            type="button"
-            onClick={handleNextMonth}
-            aria-label="다음 달"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 text-gray-700 transition-colors hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
+          <IconButton variant="tonal" size="sm" onClick={handleNextMonth} aria-label="다음 달">
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M9 5l7 7-7 7" />
             </svg>
-          </button>
+          </IconButton>
         </div>
 
         {isYearMonthMode ? (
-          <div className="grid grid-cols-2 gap-4 pt-1">
+          <div className="grid grid-cols-2 gap-3 pt-1">
             <div>
-              <div className="mb-2 text-xs font-semibold text-gray-500">년도</div>
-              <div className="h-[244px] overflow-y-auto rounded-lg border border-gray-200 p-1">
+              <div className="mb-2 px-1 text-[11.5px] font-semibold text-[#6B7684]">연도</div>
+              <div className="h-[244px] overflow-y-auto rounded-[16px] bg-[#F7F8FA] p-1.5">
                 {years.map((year) => (
                   <button
                     key={year}
                     type="button"
                     onClick={() => setView((prev) => ({ ...prev, year }))}
-                    className={`mb-1 w-full rounded-md px-3 py-2 text-sm transition-colors ${
+                    className={`mb-1 w-full rounded-[10px] px-3 py-2 text-[14px] tabular-nums transition-colors ${
                       view.year === year
-                        ? 'bg-blue-600 font-semibold text-white'
-                        : 'text-gray-700 hover:bg-gray-100'
+                        ? 'bg-[#3182F6] font-semibold text-white'
+                        : 'text-[#4E5968] hover:bg-white'
                     }`}
                   >
                     {year}년
@@ -195,8 +187,8 @@ function DatePickerModal({
               </div>
             </div>
             <div>
-              <div className="mb-2 text-xs font-semibold text-gray-500">월</div>
-              <div className="h-[244px] overflow-y-auto rounded-lg border border-gray-200 p-1">
+              <div className="mb-2 px-1 text-[11.5px] font-semibold text-[#6B7684]">월</div>
+              <div className="h-[244px] overflow-y-auto rounded-[16px] bg-[#F7F8FA] p-1.5">
                 {MONTHS.map((month) => (
                   <button
                     key={month}
@@ -205,10 +197,10 @@ function DatePickerModal({
                       setView((prev) => ({ ...prev, month }));
                       setIsYearMonthMode(false);
                     }}
-                    className={`mb-1 w-full rounded-md px-3 py-2 text-sm transition-colors ${
+                    className={`mb-1 w-full rounded-[10px] px-3 py-2 text-[14px] tabular-nums transition-colors ${
                       view.month === month
-                        ? 'bg-blue-600 font-semibold text-white'
-                        : 'text-gray-700 hover:bg-gray-100'
+                        ? 'bg-[#3182F6] font-semibold text-white'
+                        : 'text-[#4E5968] hover:bg-white'
                     }`}
                   >
                     {month}월
@@ -219,12 +211,12 @@ function DatePickerModal({
           </div>
         ) : (
           <div>
-            <div className="mb-1.5 grid grid-cols-7 text-center text-xs font-medium">
+            <div className="mb-2 grid grid-cols-7 text-center text-[11.5px] font-semibold">
               {WEEKDAYS.map((weekday, index) => (
                 <div
                   key={weekday}
                   className={`py-1 ${
-                    index === 0 ? 'text-red-500' : index === 6 ? 'text-blue-500' : 'text-gray-500'
+                    index === 0 ? 'text-[#F04452]' : index === 6 ? 'text-[#3182F6]' : 'text-[#8B95A1]'
                   }`}
                 >
                   {weekday}
@@ -232,34 +224,36 @@ function DatePickerModal({
               ))}
             </div>
 
-            <div className="grid grid-cols-7 gap-y-1">
+            <div className="grid grid-cols-7 gap-y-1.5">
               {calendarCells.map((cell, index) => {
                 if (!cell) {
                   return <div key={`empty-${index}`} className="h-10" aria-hidden="true" />;
                 }
 
                 const dayColorClass = cell.isSelected
-                  ? 'bg-blue-600 font-semibold text-white shadow-sm'
+                  ? 'bg-[#3182F6] font-bold text-white shadow-[0_4px_12px_-3px_rgba(49,130,246,0.5)]'
                   : cell.isToday
-                    ? 'bg-blue-50 font-semibold text-blue-700 ring-1 ring-inset ring-blue-300 hover:bg-blue-100'
+                    ? 'bg-[#E8F3FF] font-bold text-[#1B64DA] hover:bg-[#D6E9FF]'
                     : cell.dayOfWeek === 0
-                      ? 'text-red-500 hover:bg-gray-100'
+                      ? 'text-[#F04452] hover:bg-[#F2F4F6]'
                       : cell.dayOfWeek === 6
-                        ? 'text-blue-600 hover:bg-gray-100'
-                        : 'text-gray-900 hover:bg-gray-100';
+                        ? 'text-[#3182F6] hover:bg-[#F2F4F6]'
+                        : 'text-[#191F28] hover:bg-[#F2F4F6]';
 
                 return (
                   <div key={cell.dateString} className="flex items-center justify-center">
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.88 }}
+                      transition={SPRING_SNAPPY}
                       onClick={() => onSelect(cell.dateString)}
                       aria-label={`${view.year}년 ${view.month}월 ${cell.day}일`}
                       aria-pressed={cell.isSelected}
                       aria-current={cell.isToday ? 'date' : undefined}
-                      className={`inline-flex h-10 w-10 items-center justify-center rounded-full text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${dayColorClass}`}
+                      className={`inline-flex h-10 w-10 items-center justify-center rounded-full text-[14px] tabular-nums transition-colors ${dayColorClass}`}
                     >
                       {cell.day}
-                    </button>
+                    </motion.button>
                   </div>
                 );
               })}
@@ -269,13 +263,9 @@ function DatePickerModal({
       </div>
 
       <ModalShell.Footer className="px-5">
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full rounded-xl border-2 border-gray-200 px-4 py-3 font-medium text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2"
-        >
+        <Button variant="secondary" size="lg" fullWidth onClick={onClose}>
           닫기
-        </button>
+        </Button>
       </ModalShell.Footer>
     </ModalShell>
   );

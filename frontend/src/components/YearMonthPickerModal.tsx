@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import ModalShell from './ModalShell';
+import { Button } from './Button';
+import { SPRING_SNAPPY } from './MotionPrimitives';
 
 interface YearMonthPickerModalProps {
   isOpen: boolean;
@@ -37,72 +40,76 @@ function YearMonthPickerModal({
       onAfterClose={onAfterClose}
       onBackdropClick={onClose}
       variant="sheet"
-      sheetZIndexClassName="z-30"
-      sheetBackdropClassName="bg-black/30"
+      sheetZIndexClassName="z-50"
+      sheetBackdropClassName="bg-[#191F28]/38 backdrop-blur-[5px]"
       sheetPanelMaxWidthClassName="sm:max-w-sm"
       adjustForViewport
       pullToClose
     >
-      <ModalShell.SheetHandle className="px-5" />
-      <div className="border-b border-gray-200 px-5 py-4">
-        <h3 className="text-base font-semibold text-gray-900">년월 선택</h3>
+      <ModalShell.SheetHandle />
+      <div className="flex items-center justify-between border-b border-[#F2F4F6] px-5 pb-3.5 pt-2 sm:px-6 sm:py-4">
+        <h3 className="text-[17px] font-bold tracking-[-0.02em] text-[#191F28]">년월 선택</h3>
+        <span className="rounded-[8px] bg-[#E8F3FF] px-2.5 py-1 text-[12px] font-semibold tabular-nums text-[#1B64DA]">
+          {draftYear}년 {draftMonth}월
+        </span>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-2 gap-4 overflow-y-auto p-5">
+      <div className="grid min-h-0 flex-1 grid-cols-2 gap-3.5 overflow-y-auto p-5">
         <div>
-          <div className="mb-2 text-xs font-semibold text-gray-500">년도</div>
-          <div className="h-48 overflow-y-auto rounded-lg border border-gray-200 p-1">
+          <div className="mb-2 px-1 text-[11.5px] font-semibold text-[#6B7684]">연도</div>
+          <div className="h-52 overflow-y-auto rounded-[16px] bg-[#F7F8FA] p-1.5">
             {years.map((year) => (
-              <button
+              <motion.button
                 key={year}
                 type="button"
+                whileTap={{ scale: 0.96 }}
+                transition={SPRING_SNAPPY}
                 onClick={() => setDraftYear(year)}
-                className={`mb-1 w-full rounded-md px-3 py-2 text-sm ${
+                className={`mb-1 w-full rounded-[10px] px-3 py-2.5 text-[14px] tabular-nums transition-colors ${
                   draftYear === year
-                    ? 'bg-blue-600 font-semibold text-white'
-                    : 'text-gray-700 hover:bg-gray-100'
+                    ? 'bg-[#3182F6] font-semibold text-white shadow-[0_2px_8px_-2px_rgba(49,130,246,0.45)]'
+                    : 'text-[#4E5968] hover:bg-white'
                 }`}
               >
                 {year}년
-              </button>
+              </motion.button>
             ))}
           </div>
         </div>
         <div>
-          <div className="mb-2 text-xs font-semibold text-gray-500">월</div>
-          <div className="h-48 overflow-y-auto rounded-lg border border-gray-200 p-1">
+          <div className="mb-2 px-1 text-[11.5px] font-semibold text-[#6B7684]">월</div>
+          <div className="h-52 overflow-y-auto rounded-[16px] bg-[#F7F8FA] p-1.5">
             {months.map((month) => (
-              <button
+              <motion.button
                 key={month}
                 type="button"
+                whileTap={{ scale: 0.96 }}
+                transition={SPRING_SNAPPY}
                 onClick={() => setDraftMonth(month)}
-                className={`mb-1 w-full rounded-md px-3 py-2 text-sm ${
+                className={`mb-1 w-full rounded-[10px] px-3 py-2.5 text-[14px] tabular-nums transition-colors ${
                   draftMonth === month
-                    ? 'bg-blue-600 font-semibold text-white'
-                    : 'text-gray-700 hover:bg-gray-100'
+                    ? 'bg-[#3182F6] font-semibold text-white shadow-[0_2px_8px_-2px_rgba(49,130,246,0.45)]'
+                    : 'text-[#4E5968] hover:bg-white'
                 }`}
               >
                 {month}월
-              </button>
+              </motion.button>
             ))}
           </div>
         </div>
       </div>
       <ModalShell.Footer className="px-5">
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 rounded-xl border-2 border-gray-200 px-4 py-3 font-medium text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2"
-          >
+        <div className="flex gap-2.5">
+          <Button variant="secondary" size="lg" onClick={onClose} className="flex-1">
             취소
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="primary"
+            size="lg"
             onClick={() => onApply({ year: draftYear, month: draftMonth })}
-            className="flex-1 rounded-xl bg-blue-600 px-4 py-3 font-medium text-white transition-all hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+            className="flex-[1.5]"
           >
-            적용
-          </button>
+            이동하기
+          </Button>
         </div>
       </ModalShell.Footer>
     </ModalShell>

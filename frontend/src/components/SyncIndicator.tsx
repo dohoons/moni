@@ -1,17 +1,13 @@
+import { motion } from 'motion/react';
 import { useSync } from '../hooks/useSync';
+import { Button } from './Button';
+import { SPRING_SNAPPY } from './MotionPrimitives';
 
 interface SyncIndicatorProps {
   onRecordsUpdated?: () => void;
   onQueueOpen?: () => void;
 }
 
-/**
- * 오프라인 동기화 상태 표시 컴포넌트
- *
- * - 온라인/오프라인 상태 표시
- * - 미동기화 레코드 수 표시
- * - 수동 동기화 버튼
- */
 function SyncIndicator({ onRecordsUpdated, onQueueOpen }: SyncIndicatorProps) {
   const { isOnline, pendingCount, isSyncing, syncNow } = useSync();
 
@@ -21,7 +17,11 @@ function SyncIndicator({ onRecordsUpdated, onQueueOpen }: SyncIndicatorProps) {
   };
 
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0, y: -8 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileTap={{ scale: 0.988 }}
+      transition={SPRING_SNAPPY}
       onClick={() => onQueueOpen?.()}
       role="button"
       tabIndex={0}
@@ -31,77 +31,54 @@ function SyncIndicator({ onRecordsUpdated, onQueueOpen }: SyncIndicatorProps) {
           onQueueOpen?.();
         }
       }}
-      className={`mb-4 flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-3 sm:px-5 transition-all hover:shadow-md active:scale-[0.99] ${
+      className={`mb-4 flex cursor-pointer items-center justify-between gap-3 rounded-[20px] px-4 py-3.5 transition-colors ${
         isOnline
-          ? 'border-green-200 bg-green-50'
-          : 'border-red-200 bg-red-50'
+          ? 'bg-[#E8FAF2]'
+          : 'bg-[#FFF3E6]'
       }`}
     >
       <div className="flex items-center gap-3">
-        <div className="relative">
+        <div className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center">
           <span
-            className={`block h-3 w-3 rounded-full ${
-              isOnline ? 'bg-green-500' : 'bg-red-500'
+            className={`block h-2.5 w-2.5 rounded-full ${
+              isOnline ? 'bg-[#03B26C]' : 'bg-[#EB7B18]'
             }`}
           />
           {isOnline && (
-            <span className="absolute inset-0 block h-3 w-3 animate-ping rounded-full bg-green-400 opacity-75" />
+            <span className="animate-soft-ring absolute inset-0 rounded-full bg-[#03B26C]" />
           )}
         </div>
         <div className="flex flex-col">
           <span
-            className={`text-sm font-semibold ${
-              isOnline ? 'text-green-800' : 'text-red-800'
+            className={`text-[13.5px] font-semibold tracking-[-0.01em] ${
+              isOnline ? 'text-[#027A48]' : 'text-[#A65307]'
             }`}
           >
-            {isOnline ? '온라인' : '오프라인'}
+            {isOnline ? '동기화 대기 항목 있음' : '오프라인 모드'}
           </span>
           {pendingCount > 0 && (
-            <span className="text-xs text-red-600">
-              {pendingCount}개 미동기화
+            <span className={`text-[12px] tabular-nums ${isOnline ? 'text-[#02985C]' : 'text-[#C25E0A]'}`}>
+              {pendingCount}건의 기록이 서버 반영을 기다리고 있어요 · 탭하여 확인
             </span>
           )}
         </div>
       </div>
 
       {pendingCount > 0 && (
-        <button
+        <Button
+          variant="primary"
+          size="sm"
+          loading={isSyncing}
+          disabled={isSyncing || !isOnline}
           onClick={(e) => {
             e.stopPropagation();
-            handleSync();
+            void handleSync();
           }}
-          disabled={isSyncing || !isOnline}
-          className={`rounded-lg px-4 py-2 text-sm font-medium text-white transition-all ${
-            isSyncing || !isOnline
-              ? 'cursor-not-allowed bg-gray-400'
-              : 'bg-blue-600 hover:bg-blue-700 active:scale-95'
-          }`}
         >
-          {isSyncing ? (
-            <span className="flex items-center gap-2">
-              <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                <circle
-                  className="opacity-25"
-                  cx="12"
-                  cy="12"
-                  r="10"
-                  stroke="currentColor"
-                  strokeWidth="4"
-                />
-                <path
-                  className="opacity-75"
-                  fill="currentColor"
-                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                />
-              </svg>
-              동기화 중
-            </span>
-          ) : (
-            '지금 동기화'
-          )}
-        </button>
+          {isSyncing ? '동기화 중' : '지금 동기화'}
+        </Button>
       )}
-    </div>
+    </motion.div>
   );
 }
 

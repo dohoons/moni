@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
+import { AnimatePresence, motion } from 'motion/react';
 import { overlay } from 'overlay-kit';
 import { useStats, transformCategoryData } from '../hooks/useStats';
 import ChangeHistoryModal from '../components/ChangeHistoryModal';
@@ -10,127 +11,13 @@ import { PieChart, Pie, Cell, AreaChart, Area, Line, XAxis, YAxis, Tooltip, Resp
 import YearMonthPickerModal from '../components/YearMonthPickerModal';
 import { api } from '../services/api';
 import type { ApiRecord } from '../services/api';
+import { getCategoryIcon, getCategoryMeta } from '../lib/categoryMeta';
+import { Button, IconButton } from '../components/Button';
+import { EASE_OUT_EXPO, PageReveal, SPRING_SNAPPY } from '../components/MotionPrimitives';
 
 type TabType = 'monthly' | 'yearly';
 const EMPTY_BY_CATEGORY: Record<string, number> = {};
-
 type TrendPeriod = 'daily' | 'monthly';
-
-function CategoryTrendChart({
-  records,
-  period,
-  year,
-  month,
-  isLoading,
-}: {
-  records: ApiRecord[];
-  period: TrendPeriod;
-  year: number;
-  month?: number;
-  isLoading: boolean;
-}) {
-  const categories = useMemo(() => {
-    const totals = new Map<string, number>();
-    records.forEach((record) => {
-      if (record.amount >= 0) return;
-      const category = record.category || '미분류';
-      totals.set(category, (totals.get(category) || 0) + Math.abs(record.amount));
-    });
-    return Array.from(totals.entries()).sort((a, b) => b[1] - a[1]).map(([name]) => name);
-  }, [records]);
-
-  // null은 최초 기본값(지출 상위 4개), []은 사용자가 모두 끈 상태를 뜻한다.
-  const [selected, setSelected] = useState<string[] | null>(null);
-  const visibleCategories = selected === null
-    ? categories.slice(0, 4)
-    : selected.filter((category) => categories.includes(category));
-
-  const chartData = useMemo(() => {
-    const pointCount = period === 'daily' ? getDaysInMonth(year, month || 1) : 12;
-    const points: Array<Record<string, number | string>> = Array.from({ length: pointCount }, (_, index) => ({
-      label: period === 'daily' ? `${index + 1}일` : `${index + 1}월`,
-    }));
-
-    records.forEach((record) => {
-      if (record.amount >= 0) return;
-      const date = new Date(`${record.date}T00:00:00`);
-      const index = period === 'daily' ? date.getDate() - 1 : date.getMonth();
-      const category = record.category || '미분류';
-      if (!points[index]) return;
-      points[index][category] = toSafeNumber(points[index][category]) + Math.abs(record.amount);
-    });
-    return points;
-  }, [records, period, year, month]);
-
-  const toggleCategory = (category: string) => {
-    const current = selected ?? categories.slice(0, 4);
-    setSelected(current.includes(category)
-      ? current.filter((item) => item !== category)
-      : [...current, category]);
-  };
-
-  if (isLoading) return <ChartSkeleton height="h-64" />;
-  if (categories.length === 0) {
-    return <div className="flex h-48 items-center justify-center text-sm text-gray-500">지출 데이터가 없습니다.</div>;
-  }
-
-  return (
-    <div>
-      <div className="mb-5 flex flex-wrap gap-2" aria-label="표시할 카테고리 선택">
-        {categories.map((category, index) => {
-          const active = visibleCategories.includes(category);
-          const color = getCategoryColors(category, index).color;
-          return (
-            <button
-              key={category}
-              type="button"
-              onClick={() => toggleCategory(category)}
-              aria-pressed={active}
-              className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${active ? 'bg-white shadow-sm' : 'border-gray-200 bg-gray-50 text-gray-400'}`}
-              style={active ? { borderColor: color, color } : undefined}
-            >
-              <span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ backgroundColor: active ? color : '#d1d5db' }} />
-              {category}
-            </button>
-          );
-        })}
-      </div>
-      <div className="h-64 w-full">
-        <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} initialDimension={{ width: 1, height: 1 }}>
-          <AreaChart data={chartData} margin={{ top: 8, right: 4, left: -18, bottom: 0 }}>
-            <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#9ca3af' }} interval={period === 'daily' ? 4 : 1} />
-            <YAxis tickFormatter={(value) => value >= 10000 ? `${Math.round(value / 10000)}만` : String(value)} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#9ca3af' }} />
-            <Tooltip formatter={(value) => [`${toSafeNumber(value).toLocaleString()}원`, '']} />
-            {visibleCategories.map((category) => {
-              const index = categories.indexOf(category);
-              const color = getCategoryColors(category, index).color;
-              return <Area key={category} type="monotone" dataKey={category} name={category} stroke={color} fill={color} fillOpacity={0.05} strokeWidth={2.5} dot={{ r: 2.5, fill: color, strokeWidth: 0 }} activeDot={{ r: 4 }} connectNulls />;
-            })}
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
-      <p className="mt-3 text-xs leading-5 text-gray-500">
-        {period === 'daily' ? '일별 지출이 발생한 시점을 비교합니다.' : '월별 지출 변화와 계절적인 소비 패턴을 비교합니다.'}
-      </p>
-    </div>
-  );
-}
-
-// 스켈레톤 컴포넌트
-function ChartSkeleton({ height = "h-48" }: { height?: string }) {
-  return (
-    <div className={`animate-pulse rounded-lg bg-gray-200 ${height}`} />
-  );
-}
-
-function StatsCardSkeleton() {
-  return (
-    <div className="animate-pulse rounded-lg bg-white p-3 shadow-sm">
-      <div className="mb-1 h-6 w-16 bg-gray-200 mx-auto" />
-      <div className="h-3 w-12 bg-gray-200 mx-auto" />
-    </div>
-  );
-}
 
 function toSafeNumber(value: unknown): number {
   const num = Number(value);
@@ -176,183 +63,6 @@ function enforceMonotonic(values: Array<number | null>): Array<number | null> {
   });
 }
 
-function normalizeCategoryKey(value: string): string {
-  return value.replace(/[\s/.·-]/g, '').toLowerCase();
-}
-
-type CategoryRow = {
-  key: string;
-  label: string;
-  value: number;
-  rate: number;
-  bgColor: string;
-  icon: ReactNode;
-};
-
-type CategoryDeltaRow = {
-  key: string;
-  label: string;
-  current: number;
-  previous: number;
-  diff: number;
-  absDiff: number;
-  bgColor: string;
-  icon: ReactNode;
-};
-
-function getCategoryIcon(categoryLabel: string, color: string): ReactNode {
-  const normalized = normalizeCategoryKey(categoryLabel);
-
-  if (normalized.includes('식비')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M4 12h16l-2.5 7h-11L4 12Z" fill={color} />
-        <path d="M8 9h8" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
-        <path d="M9 7.25a1.15 1.15 0 1 0-2.3 0v1.1h2.3v-1.1Z" fill={color} />
-        <path d="M12.15 6.65a1.15 1.15 0 1 0-2.3 0v1.7h2.3v-1.7Z" fill={color} />
-        <path d="M15.3 7.25a1.15 1.15 0 1 0-2.3 0v1.1h2.3v-1.1Z" fill={color} />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('교통') || normalized.includes('차량') || normalized.includes('자동차')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M7.2 8h9.6l1.85 4.7v4.25H5.35V12.7L7.2 8Z" fill={color} />
-        <circle cx="8.3" cy="15.8" r="1.35" fill="#ffffff" />
-        <circle cx="15.7" cy="15.8" r="1.35" fill="#ffffff" />
-        <path d="M9.1 10.6h5.8" stroke="#ffffff" strokeWidth="1.3" strokeLinecap="round" />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('주거') || normalized.includes('통신')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M12 5.2 4.7 10.9v8h14.6v-8L12 5.2Z" fill={color} />
-        <path d="M9.2 18.9v-4.15h5.6v4.15" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('카드결제') || normalized.includes('카드')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <rect x="4.1" y="6.3" width="15.8" height="11.4" rx="2.2" fill={color} />
-        <rect x="5.5" y="9.1" width="13" height="1.6" fill="#ffffff" opacity="0.7" />
-        <rect x="7.1" y="13.2" width="4.4" height="1.4" rx="0.7" fill="#ffffff" />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('저축') || normalized.includes('이자')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <ellipse cx="12" cy="7.5" rx="5.8" ry="2.4" fill={color} />
-        <path d="M6.2 7.5v3.2c0 1.35 2.6 2.45 5.8 2.45s5.8-1.1 5.8-2.45V7.5" fill={color} />
-        <path d="M6.2 10.6v3.2c0 1.35 2.6 2.45 5.8 2.45s5.8-1.1 5.8-2.45v-3.2" fill={color} opacity="0.9" />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('생활용품')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M6.3 9.2h11.4l-1 8.6H7.3l-1-8.6Z" fill={color} />
-        <path d="M9.2 9.2a2.8 2.8 0 1 1 5.6 0" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('의복')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M9.2 5.3h5.6l1.8 2.1 2.2 1.5-1.6 3-2-.9v7.8H8.8V11l-2 .9-1.6-3 2.2-1.5 1.8-2.1Z" fill={color} />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('건강') || normalized.includes('문화')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M12 19.2s-6.3-3.7-6.3-8.3a3.65 3.65 0 0 1 6.3-2.4 3.65 3.65 0 0 1 6.3 2.4c0 4.6-6.3 8.3-6.3 8.3Z" fill={color} />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('교육') || normalized.includes('육아')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M5.2 7.1a2 2 0 0 1 2-2h9.6a2 2 0 0 1 2 2v9.8a1 1 0 0 1-1.6.8l-2.6-1.9-2.6 1.9-2.6-1.9-2.6 1.9a1 1 0 0 1-1.6-.8V7.1Z" fill={color} />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('공과금')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <rect x="6" y="4.8" width="12" height="14.4" rx="1.8" fill={color} />
-        <path d="M9 9.2h6M9 12h4" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('경조사')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <rect x="5.2" y="8.2" width="13.6" height="9.8" rx="1.8" fill={color} />
-        <path d="M12 8.2v9.8M5.2 12.1h13.6" stroke="#ffffff" strokeWidth="1.4" />
-        <circle cx="12" cy="8.2" r="1.9" fill={color} />
-      </svg>
-    );
-  }
-
-  if (normalized.includes('용돈')) {
-    return (
-      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M5.3 8.1A2.1 2.1 0 0 1 7.4 6h9.2a2.1 2.1 0 0 1 2.1 2.1v7.8a2.1 2.1 0 0 1-2.1 2.1H7.4a2.1 2.1 0 0 1-2.1-2.1V8.1Z" fill={color} />
-        <circle cx="12" cy="12" r="2" fill="#ffffff" />
-      </svg>
-    );
-  }
-
-  return (
-    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <circle cx="6" cy="12" r="1.6" fill={color} />
-      <circle cx="12" cy="12" r="1.6" fill={color} />
-      <circle cx="18" cy="12" r="1.6" fill={color} />
-    </svg>
-  );
-}
-
-function getCategoryColors(categoryLabel: string, order: number): { color: string; bgColor: string } {
-  const safeOrder = Number.isInteger(order) && order >= 0 ? order : 0;
-  const normalized = normalizeCategoryKey(categoryLabel);
-  if (normalized.includes('식비')) {
-    return { color: '#3b67d0', bgColor: '#3b67d0' };
-  }
-  if (normalized.includes('카테고리없음') || normalized.includes('미분류')) {
-    return { color: '#707d8c', bgColor: '#707d8c' };
-  }
-  if (normalized.includes('교통') || normalized.includes('차량') || normalized.includes('자동차')) {
-    return { color: '#8ecfd0', bgColor: '#8ecfd0' };
-  }
-  if (normalized.includes('주거') || normalized.includes('통신')) {
-    return { color: '#b487d3', bgColor: '#b487d3' };
-  }
-  if (normalized.includes('기타')) {
-    return { color: '#c5c9d1', bgColor: '#c5c9d1' };
-  }
-
-  const fallback = [
-    { color: '#6996f5', bgColor: '#6996f5' },
-    { color: '#69c8c7', bgColor: '#69c8c7' },
-    { color: '#c8a2dc', bgColor: '#c8a2dc' },
-    { color: '#9ba6b6', bgColor: '#9ba6b6' },
-  ];
-  return fallback[safeOrder % fallback.length];
-}
-
 function getCumulativeAtProgress(
   daily: Array<{ amount: number }>,
   progress: number,
@@ -369,7 +79,6 @@ function getCumulativeAtProgress(
     return Math.abs(toSafeNumber(current.amount));
   }
 
-  // 중간 결측은 직전 누적값으로 유지한다.
   for (let i = idx - 1; i >= 0; i -= 1) {
     const prev = daily[i];
     if (prev?.amount != null) {
@@ -380,8 +89,179 @@ function getCumulativeAtProgress(
   return 0;
 }
 
+function ChartSkeleton({ height = 'h-48' }: { height?: string }) {
+  return <div className={`skeleton-shimmer rounded-[16px] ${height}`} />;
+}
+
+function StatsCardSkeleton() {
+  return (
+    <div className="rounded-[16px] bg-[#F7F8FA] p-3.5 text-center">
+      <div className="skeleton-shimmer mx-auto mb-1.5 h-6 w-16 rounded-md" />
+      <div className="skeleton-shimmer mx-auto h-3 w-12 rounded-md" />
+    </div>
+  );
+}
+
+function CategoryTrendChart({
+  records,
+  period,
+  year,
+  month,
+  isLoading,
+}: {
+  records: ApiRecord[];
+  period: TrendPeriod;
+  year: number;
+  month?: number;
+  isLoading: boolean;
+}) {
+  const categories = useMemo(() => {
+    const totals = new Map<string, number>();
+    records.forEach((record) => {
+      if (record.amount >= 0) return;
+      const category = record.category || '미분류';
+      totals.set(category, (totals.get(category) || 0) + Math.abs(record.amount));
+    });
+    return Array.from(totals.entries()).sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  }, [records]);
+
+  const [selected, setSelected] = useState<string[] | null>(null);
+  const visibleCategories = selected === null
+    ? categories.slice(0, 4)
+    : selected.filter((category) => categories.includes(category));
+
+  const chartData = useMemo(() => {
+    const pointCount = period === 'daily' ? getDaysInMonth(year, month || 1) : 12;
+    const points: Array<Record<string, number | string>> = Array.from({ length: pointCount }, (_, index) => ({
+      label: period === 'daily' ? `${index + 1}일` : `${index + 1}월`,
+    }));
+
+    records.forEach((record) => {
+      if (record.amount >= 0) return;
+      const date = new Date(`${record.date}T00:00:00`);
+      const index = period === 'daily' ? date.getDate() - 1 : date.getMonth();
+      const category = record.category || '미분류';
+      if (!points[index]) return;
+      points[index][category] = toSafeNumber(points[index][category]) + Math.abs(record.amount);
+    });
+    return points;
+  }, [records, period, year, month]);
+
+  const toggleCategory = (category: string) => {
+    const current = selected ?? categories.slice(0, 4);
+    setSelected(current.includes(category)
+      ? current.filter((item) => item !== category)
+      : [...current, category]);
+  };
+
+  if (isLoading) return <ChartSkeleton height="h-60" />;
+  if (categories.length === 0) {
+    return <div className="flex h-44 items-center justify-center text-[13.5px] text-[#8B95A1]">지출 데이터가 없습니다.</div>;
+  }
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap gap-1.5" aria-label="표시할 카테고리 선택">
+        {categories.map((category, index) => {
+          const active = visibleCategories.includes(category);
+          const meta = getCategoryMeta(category, index);
+          return (
+            <motion.button
+              key={category}
+              type="button"
+              whileTap={{ scale: 0.93 }}
+              transition={SPRING_SNAPPY}
+              onClick={() => toggleCategory(category)}
+              aria-pressed={active}
+              className={`inline-flex h-[30px] items-center gap-1.5 rounded-[9px] px-2.5 text-[12px] font-semibold transition-colors ${
+                active
+                  ? 'ring-1 ring-inset'
+                  : 'bg-[#F2F4F6] text-[#8B95A1] hover:bg-[#E5E8EB] hover:text-[#4E5968]'
+              }`}
+              style={
+                active
+                  ? { backgroundColor: meta.softBg, color: meta.inkColor, boxShadow: `inset 0 0 0 1px ${meta.color}28` }
+                  : undefined
+              }
+            >
+              <span
+                className="inline-block h-2 w-2 rounded-full transition-colors"
+                style={{ backgroundColor: active ? meta.color : '#C5CCD4' }}
+              />
+              {category}
+            </motion.button>
+          );
+        })}
+      </div>
+      <div className="h-60 w-full">
+        <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} initialDimension={{ width: 1, height: 1 }}>
+          <AreaChart data={chartData} margin={{ top: 8, right: 6, left: -18, bottom: 0 }}>
+            <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#8B95A1' }} interval={period === 'daily' ? 4 : 1} />
+            <YAxis tickFormatter={(value) => value >= 10000 ? `${Math.round(value / 10000)}만` : String(value)} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#8B95A1' }} />
+            <Tooltip
+              contentStyle={{
+                backgroundColor: '#191F28',
+                border: 'none',
+                borderRadius: 12,
+                color: '#FFFFFF',
+                fontSize: 12,
+                padding: '8px 12px',
+              }}
+              itemStyle={{ color: '#FFFFFF' }}
+              formatter={(value) => [`${toSafeNumber(value).toLocaleString()}원`, '']}
+            />
+            {visibleCategories.map((category) => {
+              const index = categories.indexOf(category);
+              const color = getCategoryMeta(category, index).color;
+              return (
+                <Area
+                  key={category}
+                  type="monotone"
+                  dataKey={category}
+                  name={category}
+                  stroke={color}
+                  fill={color}
+                  fillOpacity={0.07}
+                  strokeWidth={2.3}
+                  dot={{ r: 2.2, fill: color, strokeWidth: 0 }}
+                  activeDot={{ r: 4.5, strokeWidth: 0 }}
+                  connectNulls
+                />
+              );
+            })}
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+      <p className="mt-2.5 text-[12px] text-[#8B95A1]">
+        {period === 'daily' ? '일별 지출이 집중된 시점을 카테고리별로 비교합니다.' : '월별 지출 변화와 계절 소비 패턴을 비교합니다.'}
+      </p>
+    </div>
+  );
+}
+
+type CategoryRow = {
+  key: string;
+  label: string;
+  value: number;
+  rate: number;
+  color: string;
+  softBg: string;
+  icon: ReactNode;
+};
+
+type CategoryDeltaRow = {
+  key: string;
+  label: string;
+  current: number;
+  previous: number;
+  diff: number;
+  absDiff: number;
+  color: string;
+  softBg: string;
+  icon: ReactNode;
+};
+
 function Stats() {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { restoreHistory } = useRecordsController();
   const now = new Date();
@@ -433,11 +313,8 @@ function Stats() {
     setSearchParams(nextParams, { replace: true });
   }, [selectedYear, selectedMonth, searchParams, setSearchParams]);
 
-  // 연도 목록 생성 (최근 5년)
   const currentYear = defaultYear;
   const years = Array.from({ length: 5 }, (_, i) => currentYear - i);
-
-  // 월 목록
   const months = Array.from({ length: 12 }, (_, i) => i + 1);
   const minYear = years[years.length - 1];
   const maxYear = years[0];
@@ -487,7 +364,6 @@ function Stats() {
     setSelectedMonth(selection.month);
   };
 
-  // 선택한 기간에 따른 데이터 계산
   const safeCurrentMonth = {
     byCategory: stats?.currentMonth?.byCategory ?? EMPTY_BY_CATEGORY,
   };
@@ -503,7 +379,6 @@ function Stats() {
     ? Math.round((yearSavings / (yearSavings + yearExpense)) * 100)
     : 0;
 
-  // 일별 데이터를 차트용으로 변환 (일자 축이 아닌 월 진행률 축으로 정렬)
   const previousMonthDate = new Date(selectedYear, selectedMonth - 2, 1);
   const previousYear = previousMonthDate.getFullYear();
   const previousMonth = previousMonthDate.getMonth() + 1;
@@ -595,7 +470,7 @@ function Stats() {
 
   const categoryRows: CategoryRow[] = topCategories.map((item, index) => {
     const label = item.name;
-    const colors = getCategoryColors(label, index);
+    const meta = getCategoryMeta(label, index);
     const rate = totalCategorySpend > 0 ? (item.value / totalCategorySpend) * 100 : 0;
 
     return {
@@ -603,14 +478,15 @@ function Stats() {
       label,
       value: item.value,
       rate,
-      bgColor: colors.bgColor,
-      icon: getCategoryIcon(label, '#ffffff'),
+      color: meta.color,
+      softBg: meta.softBg,
+      icon: getCategoryIcon(label, meta.color, 'h-[19px] w-[19px]'),
     };
   });
 
   if (remainingTotal > 0) {
     const etcLabel = `그 외 ${remainingCategories.length}개`;
-    const colors = getCategoryColors('기타', categoryRows.length);
+    const meta = getCategoryMeta('기타', categoryRows.length);
     const rate = totalCategorySpend > 0 ? (remainingTotal / totalCategorySpend) * 100 : 0;
 
     categoryRows.push({
@@ -618,8 +494,9 @@ function Stats() {
       label: etcLabel,
       value: remainingTotal,
       rate,
-      bgColor: colors.bgColor,
-      icon: getCategoryIcon(etcLabel, '#ffffff'),
+      color: meta.color,
+      softBg: meta.softBg,
+      icon: getCategoryIcon(etcLabel, meta.color, 'h-[19px] w-[19px]'),
     });
   }
 
@@ -630,7 +507,7 @@ function Stats() {
       const current = Math.max(0, toSafeNumber(safeCurrentMonth.byCategory[label]));
       const previous = Math.max(0, toSafeNumber(safePreviousMonth.byCategory[label]));
       const diff = current - previous;
-      const colors = getCategoryColors(label, index);
+      const meta = getCategoryMeta(label, index);
 
       return {
         key: `category-delta-${label}`,
@@ -639,8 +516,9 @@ function Stats() {
         previous,
         diff,
         absDiff: Math.abs(diff),
-        bgColor: colors.bgColor,
-        icon: getCategoryIcon(label, '#ffffff'),
+        color: meta.color,
+        softBg: meta.softBg,
+        icon: getCategoryIcon(label, meta.color, 'h-[19px] w-[19px]'),
       };
     })
     .filter((row) => row.current > 0 || row.previous > 0)
@@ -661,537 +539,467 @@ function Stats() {
       />
     ));
 
+  const spendLineColor = spendDiff > 0 ? '#F04452' : '#3182F6';
+
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <header className="fixed left-0 right-0 top-0 z-10 border-b border-gray-200 bg-white/95 backdrop-blur safe-area-top">
-        <div className="mx-auto max-w-2xl px-4 py-4 sm:px-6">
-          <div className="relative flex items-center justify-center">
-            <button
-              onClick={() => navigate('/')}
-              aria-label="뒤로가기"
-              className="absolute left-0 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+    <div className="min-h-[100dvh] bg-[#F2F4F6]">
+      <header className="clarity-header-glass safe-area-top fixed left-0 right-0 top-0 z-20">
+        <div className="safe-area-x mx-auto flex h-[3.5rem] max-w-2xl items-center justify-between sm:px-6">
+          <h1 className="text-[19px] font-extrabold tracking-[-0.03em] text-[#191F28]">통계</h1>
+          <div className="-mr-1.5">
+            <IconButton
+              variant="ghost"
+              size="sm"
+              onClick={() => void openHistoryModal()}
+              aria-label="이력"
             >
-              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+              <svg className="h-[19px] w-[19px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.85} d="M12 8v4l2.5 2.5m6.5-2.5a9 9 0 11-3.2-6.9" />
               </svg>
-            </button>
-            <h1 className="text-center text-xl font-bold text-gray-900 sm:text-2xl">통계</h1>
-            <div className="absolute right-0 flex items-center gap-2">
-              <button
-                onClick={() => void openHistoryModal()}
-                aria-label="이력"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-              >
-                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l2.5 2.5m6.5-2.5a9 9 0 11-3.2-6.9" />
-                </svg>
-              </button>
-            </div>
+            </IconButton>
           </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-2xl space-y-6 px-4 safe-area-header pb-6 sm:px-6">
-        {/* 탭 메뉴 */}
-        <div className="overflow-hidden rounded-xl">
-          <div className="flex rounded-xl border border-gray-200 bg-white shadow-sm">
-            <button
-              onClick={() => setActiveTab('monthly')}
-              className={`flex-1 px-6 py-4 text-center font-medium transition-colors ${
-                activeTab === 'monthly'
-                  ? 'border-b-2 border-blue-600 text-blue-600'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              월별
-            </button>
-            <button
-              onClick={() => setActiveTab('yearly')}
-              className={`flex-1 px-6 py-4 text-center font-medium transition-colors ${
-                activeTab === 'yearly'
-                  ? 'border-b-2 border-blue-600 text-blue-600'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              연도별
-            </button>
+      <main className="safe-area-header safe-area-main-bottom safe-area-x mx-auto max-w-2xl sm:px-6">
+        <PageReveal className="space-y-4">
+          {/* Segmented Tab Switch */}
+          <div className="relative grid grid-cols-2 rounded-[14px] bg-[#E5E8EB]/80 p-1">
+            {(['monthly', 'yearly'] as const).map((tab) => {
+              const isActive = activeTab === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveTab(tab)}
+                  className={`relative z-10 h-10 rounded-[10px] text-[14px] font-bold tracking-[-0.015em] transition-colors ${
+                    isActive ? 'text-[#191F28]' : 'text-[#6B7684] hover:text-[#333D4B]'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="clarity-stats-tab"
+                      transition={SPRING_SNAPPY}
+                      className="absolute inset-0 -z-10 rounded-[10px] bg-white shadow-[0_1px_3px_rgba(0,27,55,0.12),0_0_0_0.5px_rgba(0,27,55,0.04)]"
+                    />
+                  )}
+                  {tab === 'monthly' ? '월별 리포트' : '연도별 리포트'}
+                </button>
+              );
+            })}
           </div>
 
-          {/* 월별 탭 내용 */}
-          {activeTab === 'monthly' && (
-            <div className="pb-4 pt-4">
-              <div className="mb-6 rounded-xl bg-white p-4 shadow-sm">
-                <div className="flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => moveMonth(-1)}
-                  disabled={isPrevDisabled}
-                  aria-label="이전달"
-                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void openMonthPicker()}
-                  className="rounded-lg px-4 py-1.5 text-center transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-                >
-                  <div className="flex items-center justify-center gap-2">
-                    <h2 className="text-2xl font-bold text-gray-900">
-                      {selectedYear}년 {selectedMonth}월
-                    </h2>
-                    <span className="mt-1 text-xs text-gray-500" aria-hidden="true">▼</span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => moveMonth(1)}
-                  disabled={isNextDisabled}
-                  aria-label="다음달"
-                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                  </svg>
-                </button>
-              </div>
-              </div>
-
-              {/* 에러 표시 */}
-              {error && (
-                <div className="mb-6 rounded-xl bg-red-50 p-4 text-center">
-                  <p className="text-sm text-red-600">{error.message || '통계를 불러올 수 없습니다.'}</p>
+          <AnimatePresence mode="wait" initial={false}>
+            {activeTab === 'monthly' ? (
+              <motion.div
+                key="monthly"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                className="space-y-4"
+              >
+                {/* Period Switcher */}
+                <div className="clarity-card flex items-center justify-between rounded-[20px] px-3.5 py-2.5">
+                  <IconButton
+                    variant="tonal"
+                    size="sm"
+                    onClick={() => moveMonth(-1)}
+                    disabled={isPrevDisabled}
+                    aria-label="이전달"
+                  >
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M15 19l-7-7 7-7" />
+                    </svg>
+                  </IconButton>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void openMonthPicker()}
+                    className="h-9 px-3 text-[18px] font-extrabold tracking-[-0.03em] tabular-nums text-[#191F28]"
+                    rightIcon={
+                      <svg className="h-4 w-4 text-[#8B95A1]" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="m6 9 6 6 6-6" />
+                      </svg>
+                    }
+                  >
+                    {selectedYear}년 {selectedMonth}월
+                  </Button>
+                  <IconButton
+                    variant="tonal"
+                    size="sm"
+                    onClick={() => moveMonth(1)}
+                    disabled={isNextDisabled}
+                    aria-label="다음달"
+                  >
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M9 5l7 7-7 7" />
+                    </svg>
+                  </IconButton>
                 </div>
-              )}
 
-              {/* 월별 통계 내용 */}
-              <div className="space-y-6">
-                {/* 전월 대비 증감 */}
-                <section className="overflow-hidden rounded-xl bg-white p-5 shadow-sm">
+                {error && (
+                  <div className="rounded-[18px] bg-[#FFEBEE] p-4 text-center">
+                    <p className="text-[13.5px] font-semibold text-[#E02E3D]">{error.message || '통계를 불러올 수 없습니다.'}</p>
+                  </div>
+                )}
+
+                {/* Cumulative Spend Comparison */}
+                <section className="clarity-card-elevated overflow-hidden rounded-[24px] p-5">
                   <div className="mb-4">
-                    <h3 className="text-[1.2rem] font-extrabold tracking-tight text-gray-900">
-                      {headlineLabel} {formatCompactKrw(expenseDisplayValue)} 썼어요
+                    <p className="text-[12.5px] font-semibold text-[#6B7684]">{headlineLabel} 누적 지출</p>
+                    <h3 className="mt-1 text-[27px] font-extrabold tracking-[-0.035em] tabular-nums text-[#191F28]">
+                      {expenseDisplayValue.toLocaleString()}원
                     </h3>
-                    <p className="mt-1 text-[0.9rem] font-semibold tracking-tight text-gray-600">
-                      지난달보다{' '}
-                      <span className={spendDiff > 0 ? 'text-rose-500' : spendDiff < 0 ? 'text-blue-600' : 'text-gray-600'}>
+                    <p className="mt-1 text-[13.5px] font-semibold tracking-[-0.015em] text-[#4E5968]">
+                      지난달 같은 시점보다{' '}
+                      <span className={spendDiff > 0 ? 'text-[#F04452]' : spendDiff < 0 ? 'text-[#3182F6]' : 'text-[#4E5968]'}>
                         {spendDiff === 0 ? '같은 수준' : `${formatCompactKrw(Math.abs(spendDiff))} ${spendDiff > 0 ? '더 쓰는 중' : '덜 쓰는 중'}`}
                       </span>
                     </p>
                   </div>
-                  <div>
-                    <div className="mb-5 h-48">
-                      {isPending ? (
-                        <ChartSkeleton />
-                      ) : (
-                        <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} initialDimension={{ width: 1, height: 1 }}>
-                          <AreaChart data={dailyComparisonData}>
-                            <defs>
-                              <linearGradient id="previousSpendFill" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#d2d7df" stopOpacity={0.35} />
-                                <stop offset="100%" stopColor="#d2d7df" stopOpacity={0.05} />
-                              </linearGradient>
-                            </defs>
-                            <XAxis
-                              dataKey="progress"
-                              type="number"
-                              domain={[0, 100]}
-                              ticks={xTicks}
-                              tickFormatter={(value: number) => `${selectedMonth}.${getDayByProgress(value, currentMonthDays)}`}
-                              tick={{ fill: '#8a94a4', fontSize: 14 }}
-                              tickLine={false}
-                              axisLine={false}
-                              dy={10}
-                            />
-                            <YAxis
-                              tick={false}
-                              tickLine={false}
-                              axisLine={false}
-                              width={0}
-                              domain={[0, yDomainMax]}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="전월"
-                              stroke="none"
-                              fill="url(#previousSpendFill)"
-                              dot={false}
-                              isAnimationActive={false}
-                              legendType="none"
-                            />
-                            <Line
-                              type="monotone"
-                              dataKey="전월"
-                              stroke="#c8ced8"
-                              strokeWidth={2}
-                              dot={false}
-                              activeDot={false}
-                              connectNulls={false}
-                              animationDuration={250}
-                            />
-                            <Line
-                              type="monotone"
-                              dataKey="당월"
-                              stroke="#e15764"
-                              strokeWidth={3}
-                              dot={false}
-                              activeDot={false}
-                              connectNulls={false}
-                              animationDuration={250}
-                            />
-                            {currentComparedExpense != null && (
-                              <ReferenceDot
-                                x={referencePointProgress}
-                                y={referencePointAmount}
-                                r={0}
-                                shape={(props) => {
-                                  const cx = props?.cx ?? 0;
-                                  const cy = props?.cy ?? 0;
-                                  return (
-                                    <g>
-                                      <circle cx={cx} cy={cy} r={7} fill="#e15764">
-                                        <animate
-                                          attributeName="r"
-                                          values="7;22"
-                                          dur="1.6s"
-                                          repeatCount="indefinite"
-                                        />
-                                        <animate
-                                          attributeName="opacity"
-                                          values="0.42;0"
-                                          dur="1.6s"
-                                          repeatCount="indefinite"
-                                        />
-                                      </circle>
-                                      <circle cx={cx} cy={cy} r={4.5} fill="#e15764" />
-                                    </g>
-                                  );
-                                }}
-                              />
-                            )}
-                            <Legend
-                              verticalAlign="bottom"
-                              align="center"
-                              wrapperStyle={{ bottom: -8 }}
-                            />
-                          </AreaChart>
-                        </ResponsiveContainer>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      {isPending ? (
-                        <>
-                          <StatsCardSkeleton />
-                          <StatsCardSkeleton />
-                        </>
-                      ) : (
-                        <>
-                          <div className="rounded-xl border border-gray-100 bg-white p-3 text-center shadow-sm">
-                            <div className={`mb-1 text-xl font-bold ${spendDiffRate > 0 ? 'text-rose-500' : spendDiffRate < 0 ? 'text-blue-600' : 'text-gray-700'}`}>
-                              {spendDiffRate > 0 ? '+' : ''}{spendDiffRate}%
-                            </div>
-                            <div className="text-xs text-gray-500">지출 증감</div>
-                          </div>
-                          <div className="rounded-xl border border-gray-100 bg-white p-3 text-center shadow-sm">
-                            <div className="mb-1 text-xl font-bold text-gray-900">
-                              {expenseDisplayValue.toLocaleString()}원
-                            </div>
-                            <div className="text-xs text-gray-500">당월 지출</div>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </section>
 
-                <section className="overflow-hidden rounded-xl bg-white shadow-sm">
-                  <div className="border-b border-gray-200 px-5 py-3">
-                    <h3 className="text-base font-semibold text-gray-900">카테고리별 일간 지출 추이</h3>
-                    <p className="mt-0.5 text-xs text-gray-500">{selectedMonth}월의 소비가 언제 집중됐는지 확인해보세요.</p>
-                  </div>
-                  <div className="p-5">
-                    <CategoryTrendChart
-                      key={`daily-${selectedYear}-${selectedMonth}`}
-                      records={monthlyTrendRecords}
-                      period="daily"
-                      year={selectedYear}
-                      month={selectedMonth}
-                      isLoading={areTrendRecordsPending}
-                    />
-                  </div>
-                </section>
-
-                {/* 카테고리별 지출 */}
-                <section className="overflow-hidden rounded-xl bg-white shadow-sm">
-                  <div className="border-b border-gray-200 px-5 py-3">
-                    <h3 className="text-base font-semibold text-gray-900">카테고리별 지출</h3>
-                  </div>
-                  <div className="p-5">
+                  <div className="mb-5 h-48">
                     {isPending ? (
-                      <ChartSkeleton height="h-44" />
-                    ) : categoryRows.length > 0 || categoryDeltaRows.length > 0 ? (
-                      <div>
-                        {categoryRows.length > 0 && (
-                          <>
-                            <div className="mb-6 flex h-11 overflow-hidden rounded-xl bg-gray-200/80">
-                              {categoryRows.map((row) => (
-                                <div
-                                  key={row.key}
-                                  className="h-full"
-                                  style={{
-                                    width: `${row.rate}%`,
-                                    backgroundColor: row.bgColor,
-                                  }}
-                                />
-                              ))}
-                            </div>
+                      <ChartSkeleton />
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} initialDimension={{ width: 1, height: 1 }}>
+                        <AreaChart data={dailyComparisonData}>
+                          <defs>
+                            <linearGradient id="clarityPrevFill" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#94A3B8" stopOpacity={0.18} />
+                              <stop offset="100%" stopColor="#94A3B8" stopOpacity={0.01} />
+                            </linearGradient>
+                          </defs>
+                          <XAxis
+                            dataKey="progress"
+                            type="number"
+                            domain={[0, 100]}
+                            ticks={xTicks}
+                            tickFormatter={(value: number) => `${selectedMonth}.${getDayByProgress(value, currentMonthDays)}`}
+                            tick={{ fill: '#8B95A1', fontSize: 12 }}
+                            tickLine={false}
+                            axisLine={false}
+                            dy={8}
+                          />
+                          <YAxis tick={false} tickLine={false} axisLine={false} width={0} domain={[0, yDomainMax]} />
+                          <Area type="monotone" dataKey="전월" stroke="none" fill="url(#clarityPrevFill)" dot={false} isAnimationActive={false} legendType="none" />
+                          <Line type="monotone" dataKey="전월" stroke="#CBD5E1" strokeWidth={2} dot={false} activeDot={false} connectNulls={false} animationDuration={350} />
+                          <Line type="monotone" dataKey="당월" stroke={spendLineColor} strokeWidth={3} dot={false} activeDot={false} connectNulls={false} animationDuration={450} />
+                          {currentComparedExpense != null && (
+                            <ReferenceDot
+                              x={referencePointProgress}
+                              y={referencePointAmount}
+                              r={0}
+                              shape={(props) => {
+                                const cx = props?.cx ?? 0;
+                                const cy = props?.cy ?? 0;
+                                return (
+                                  <g>
+                                    <circle cx={cx} cy={cy} r={6} fill={spendLineColor}>
+                                      <animate attributeName="r" values="6;20" dur="1.8s" repeatCount="indefinite" />
+                                      <animate attributeName="opacity" values="0.32;0" dur="1.8s" repeatCount="indefinite" />
+                                    </circle>
+                                    <circle cx={cx} cy={cy} r={4.5} fill={spendLineColor} stroke="#FFFFFF" strokeWidth={2} />
+                                  </g>
+                                );
+                              }}
+                            />
+                          )}
+                          <Legend verticalAlign="bottom" align="center" wrapperStyle={{ bottom: -6, fontSize: 12 }} />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
 
-                            <ul className="space-y-5">
-                              {categoryRows.map((row) => (
-                                <li key={row.key} className="flex items-center justify-between gap-4">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {isPending ? (
+                      <>
+                        <StatsCardSkeleton />
+                        <StatsCardSkeleton />
+                      </>
+                    ) : (
+                      <>
+                        <div className="rounded-[16px] bg-[#F7F8FA] px-4 py-3.5 text-center">
+                          <div className={`text-[20px] font-extrabold tracking-[-0.03em] tabular-nums ${spendDiffRate > 0 ? 'text-[#F04452]' : spendDiffRate < 0 ? 'text-[#3182F6]' : 'text-[#4E5968]'}`}>
+                            {spendDiffRate > 0 ? '+' : ''}{spendDiffRate}%
+                          </div>
+                          <div className="mt-0.5 text-[11.5px] font-semibold text-[#8B95A1]">전월 대비 증감</div>
+                        </div>
+                        <div className="rounded-[16px] bg-[#F7F8FA] px-4 py-3.5 text-center">
+                          <div className="text-[20px] font-extrabold tracking-[-0.03em] tabular-nums text-[#191F28]">
+                            {formatCompactKrw(expenseDisplayValue)}
+                          </div>
+                          <div className="mt-0.5 text-[11.5px] font-semibold text-[#8B95A1]">당월 누적 지출</div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </section>
+
+                {/* Daily Category Trend */}
+                <section className="clarity-card overflow-hidden rounded-[24px] p-5">
+                  <div className="mb-4">
+                    <h3 className="text-[16px] font-bold tracking-[-0.02em] text-[#191F28]">카테고리별 일간 추이</h3>
+                    <p className="mt-0.5 text-[12px] text-[#8B95A1]">{selectedMonth}월 소비가 언제 집중됐는지 비교하세요</p>
+                  </div>
+                  <CategoryTrendChart
+                    key={`daily-${selectedYear}-${selectedMonth}`}
+                    records={monthlyTrendRecords}
+                    period="daily"
+                    year={selectedYear}
+                    month={selectedMonth}
+                    isLoading={areTrendRecordsPending}
+                  />
+                </section>
+
+                {/* Category Breakdown + Top 3 Delta */}
+                <section className="clarity-card overflow-hidden rounded-[24px] p-5">
+                  <h3 className="mb-4 text-[16px] font-bold tracking-[-0.02em] text-[#191F28]">카테고리별 지출 비중</h3>
+                  {isPending ? (
+                    <ChartSkeleton height="h-44" />
+                  ) : categoryRows.length > 0 || categoryDeltaRows.length > 0 ? (
+                    <div>
+                      {categoryRows.length > 0 && (
+                        <>
+                          {/* Animated Stacked Bar */}
+                          <div className="mb-6 flex h-3 gap-[2px] overflow-hidden rounded-full bg-[#F2F4F6] p-0.5">
+                            {categoryRows.map((row, idx) => (
+                              <motion.div
+                                key={row.key}
+                                initial={{ width: 0 }}
+                                animate={{ width: `${row.rate}%` }}
+                                transition={{ duration: 0.52, delay: idx * 0.05, ease: EASE_OUT_EXPO }}
+                                className="h-full first:rounded-l-full last:rounded-r-full"
+                                style={{ backgroundColor: row.color }}
+                              />
+                            ))}
+                          </div>
+
+                          <ul className="space-y-4">
+                            {categoryRows.map((row) => (
+                              <li key={row.key} className="flex items-center justify-between gap-3">
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <div
+                                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[13px]"
+                                    style={{ backgroundColor: row.softBg }}
+                                    aria-hidden="true"
+                                  >
+                                    {row.icon}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="truncate text-[14.5px] font-semibold tracking-[-0.015em] text-[#191F28]">{row.label}</div>
+                                    <div className="text-[12.5px] font-medium tabular-nums text-[#8B95A1]">{row.rate.toFixed(1)}%</div>
+                                  </div>
+                                </div>
+                                <div className="shrink-0 text-right text-[15.5px] font-bold tracking-[-0.02em] tabular-nums text-[#191F28]">
+                                  {row.value.toLocaleString()}원
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      )}
+
+                      {categoryDeltaRows.length > 0 && (
+                        <div className={`${categoryRows.length > 0 ? 'mt-7 border-t border-[#F2F4F6] pt-6' : ''}`}>
+                          <div className="mb-4 flex items-center justify-between gap-2">
+                            <h4 className="text-[15px] font-bold tracking-[-0.015em] text-[#191F28]">전월 대비 증감 TOP 3</h4>
+                            <p className="text-[11.5px] font-medium text-[#8B95A1]">증감 절대값 기준</p>
+                          </div>
+                          <ul className="space-y-4">
+                            {categoryDeltaRows.map((row, idx) => (
+                              <li key={row.key}>
+                                <div className="flex items-center justify-between gap-3">
                                   <div className="flex min-w-0 items-center gap-3">
                                     <div
-                                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
-                                      style={{ backgroundColor: row.bgColor }}
+                                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"
+                                      style={{ backgroundColor: row.softBg }}
                                       aria-hidden="true"
                                     >
                                       {row.icon}
                                     </div>
                                     <div className="min-w-0">
-                                      <div className="truncate text-base font-semibold tracking-tight text-gray-800">{row.label}</div>
-                                      <div className="text-base leading-none text-gray-500">{row.rate.toFixed(1)}%</div>
-                                    </div>
-                                  </div>
-                                  <div className="shrink-0 text-right text-[clamp(0.95rem,4.3vw,1.35rem)] font-semibold leading-tight tracking-tight text-gray-600 tabular-nums">
-                                    {row.value.toLocaleString()}원
-                                  </div>
-                                </li>
-                              ))}
-                            </ul>
-                          </>
-                        )}
-
-                        {categoryDeltaRows.length > 0 && (
-                          <div className={`${categoryRows.length > 0 ? 'mt-8 border-t border-gray-200 pt-6' : ''}`}>
-                            <div className="mb-3 flex items-center justify-between gap-2">
-                              <h4 className="text-base font-semibold text-gray-900">전월 대비 증감 TOP 3</h4>
-                              <p className="text-xs text-gray-500">증감 절대값 기준</p>
-                            </div>
-                            <ul className="mt-2 divide-y divide-gray-100">
-                              {categoryDeltaRows.map((row) => (
-                                <li key={row.key} className="py-1.5">
-                                  <div className="flex items-center justify-between gap-4">
-                                    <div className="flex min-w-0 items-center gap-3">
-                                      <div
-                                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
-                                        style={{ backgroundColor: row.bgColor }}
-                                        aria-hidden="true"
-                                      >
-                                        {row.icon}
-                                      </div>
-                                      <div className="min-w-0">
-                                        <div className="truncate text-base font-semibold tracking-tight text-gray-800">{row.label}</div>
-                                        <div className="text-xs text-gray-500 tabular-nums">
-                                          {row.previous.toLocaleString()}원 → {row.current.toLocaleString()}원
-                                        </div>
+                                      <div className="truncate text-[14px] font-semibold text-[#191F28]">{row.label}</div>
+                                      <div className="text-[11.5px] tabular-nums text-[#8B95A1]">
+                                        {row.previous.toLocaleString()}원 → {row.current.toLocaleString()}원
                                       </div>
                                     </div>
-                                    <span className={`shrink-0 text-right text-[clamp(0.95rem,4.3vw,1.35rem)] font-semibold leading-tight tracking-tight tabular-nums ${
-                                      row.diff > 0 ? 'text-rose-500' : row.diff < 0 ? 'text-blue-600' : 'text-gray-500'
-                                    }`}>
-                                      {row.diff > 0 ? '+' : ''}{row.diff.toLocaleString()}원
-                                    </span>
                                   </div>
-
-                                  <div className="mt-1.5 space-y-1.5 pl-13">
-                                    <div
-                                      className="h-2 rounded-full bg-gray-200"
-                                      style={{ width: `${(row.previous / deltaBarBase) * 100}%` }}
-                                    >
-                                    </div>
-                                    <div
-                                      className="h-2 rounded-full"
-                                      style={{
-                                        width: `${(row.current / deltaBarBase) * 100}%`,
-                                        backgroundColor: row.bgColor,
-                                      }}
-                                    >
-                                    </div>
+                                  <span
+                                    className={`shrink-0 text-right text-[14.5px] font-bold tabular-nums ${
+                                      row.diff > 0 ? 'text-[#F04452]' : row.diff < 0 ? 'text-[#3182F6]' : 'text-[#4E5968]'
+                                    }`}
+                                  >
+                                    {row.diff > 0 ? '+' : ''}{row.diff.toLocaleString()}원
+                                  </span>
+                                </div>
+                                <div className="mt-2 space-y-1.5 pl-12">
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F2F4F6]">
+                                    <motion.div
+                                      initial={{ width: 0 }}
+                                      animate={{ width: `${(row.previous / deltaBarBase) * 100}%` }}
+                                      transition={{ duration: 0.45, delay: idx * 0.06, ease: EASE_OUT_EXPO }}
+                                      className="h-full rounded-full bg-[#D1D6DB]"
+                                    />
                                   </div>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-center py-8">
-                        <p className="text-sm text-gray-500">데이터가 없습니다.</p>
-                      </div>
-                    )}
-                  </div>
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F2F4F6]">
+                                    <motion.div
+                                      initial={{ width: 0 }}
+                                      animate={{ width: `${(row.current / deltaBarBase) * 100}%` }}
+                                      transition={{ duration: 0.55, delay: idx * 0.06 + 0.08, ease: EASE_OUT_EXPO }}
+                                      className="h-full rounded-full"
+                                      style={{ backgroundColor: row.color }}
+                                    />
+                                  </div>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="py-8 text-center text-[13.5px] text-[#8B95A1]">데이터가 없습니다.</div>
+                  )}
                 </section>
-
-              </div>
-            </div>
-          )}
-
-          {/* 연도별 탭 내용 */}
-          {activeTab === 'yearly' && (
-            <div className="pb-4 pt-4">
-              {/* 연도 선택 UI */}
-              <div className="mb-6 rounded-xl bg-white p-4 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <button
-                    type="button"
+              </motion.div>
+            ) : (
+              <motion.div
+                key="yearly"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
+                className="space-y-4"
+              >
+                {/* Year Switcher */}
+                <div className="clarity-card flex items-center justify-between rounded-[20px] px-3.5 py-2.5">
+                  <IconButton
+                    variant="tonal"
+                    size="sm"
                     onClick={() => setSelectedYear((prev) => Math.max(minYear, prev - 1))}
                     disabled={selectedYear <= minYear}
                     aria-label="이전 연도"
-                    className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M15 19l-7-7 7-7" />
                     </svg>
-                  </button>
-                  <div className="rounded-lg px-4 py-1.5 text-center">
-                    <h2 className="text-2xl font-bold text-gray-900">
-                      {selectedYear}년
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
+                  </IconButton>
+                  <h2 className="text-[18px] font-extrabold tracking-[-0.03em] tabular-nums text-[#191F28]">
+                    {selectedYear}년
+                  </h2>
+                  <IconButton
+                    variant="tonal"
+                    size="sm"
                     onClick={() => setSelectedYear((prev) => Math.min(maxYear, prev + 1))}
                     disabled={selectedYear >= maxYear}
                     aria-label="다음 연도"
-                    className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M9 5l7 7-7 7" />
                     </svg>
-                  </button>
+                  </IconButton>
                 </div>
-              </div>
 
-              {/* 에러 표시 */}
-              {error && (
-                <div className="mb-6 rounded-xl bg-red-50 p-4 text-center">
-                  <p className="text-sm text-red-600">{error.message || '통계를 불러올 수 없습니다.'}</p>
-                </div>
-              )}
-
-              {/* 연도별 통계 내용 */}
-              <div className="space-y-6">
-                {/* 연간 저축률 */}
-                <section className="overflow-hidden rounded-xl bg-white shadow-sm">
-                  <div className="border-b border-gray-200 px-5 py-3">
-                    <h3 className="text-base font-semibold text-gray-900">연간 저축률</h3>
+                {error && (
+                  <div className="rounded-[18px] bg-[#FFEBEE] p-4 text-center">
+                    <p className="text-[13.5px] font-semibold text-[#E02E3D]">{error.message || '통계를 불러올 수 없습니다.'}</p>
                   </div>
-                  <div className="p-5">
-                    {isPending ? (
-                      <div className="flex flex-col items-center gap-6 sm:flex-row sm:justify-center">
-                        <ChartSkeleton height="h-44 w-full sm:h-48 sm:w-48" />
-                        <div className="animate-pulse">
-                          <div className="h-12 w-20 bg-gray-200" />
-                          <div className="mt-1 h-4 w-12 bg-gray-200" />
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-center gap-6 sm:flex-row sm:justify-center">
-                        <div className="h-44 w-full sm:h-48 sm:w-48">
-                          <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} initialDimension={{ width: 1, height: 1 }}>
-                            <PieChart>
-                              <Pie
-                                data={[
-                                  { name: '저축', value: Math.max(0, yearSavings) },
-                                  { name: '지출', value: yearExpense }
-                                ]}
-                                cx="50%"
-                                cy="50%"
-                                innerRadius={55}
-                                outerRadius={75}
-                                paddingAngle={5}
-                                dataKey="value"
-                                animationDuration={250}
-                              >
-                                <Cell fill="#34a853" />
-                                <Cell fill="#c5221f" />
-                              </Pie>
-                              <Tooltip />
-                            </PieChart>
-                          </ResponsiveContainer>
-                        </div>
-                        <div className="text-center">
-                          <div className={`text-4xl font-bold ${yearSavingsRate > 0 ? 'text-green-600' : 'text-red-600'} sm:text-5xl`}>
+                )}
+
+                {/* Annual Savings Rate + Summary */}
+                <section className="clarity-card-elevated overflow-hidden rounded-[24px] p-5">
+                  <div className="mb-2 flex items-center justify-between">
+                    <h3 className="text-[16px] font-bold tracking-[-0.02em] text-[#191F28]">연간 저축률</h3>
+                    <span className="rounded-[8px] bg-[#E6F9F1] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#028A54]">
+                      {selectedYear}년 누적
+                    </span>
+                  </div>
+
+                  {isPending ? (
+                    <ChartSkeleton height="h-52" />
+                  ) : (
+                    <>
+                      <div className="relative mx-auto my-2 h-52 w-52">
+                        <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1} initialDimension={{ width: 1, height: 1 }}>
+                          <PieChart>
+                            <Pie
+                              data={[
+                                { name: '저축', value: Math.max(0, yearSavings) },
+                                { name: '지출', value: yearExpense },
+                              ]}
+                              cx="50%"
+                              cy="50%"
+                              innerRadius={64}
+                              outerRadius={86}
+                              paddingAngle={4}
+                              cornerRadius={8}
+                              dataKey="value"
+                              stroke="none"
+                              animationDuration={450}
+                            >
+                              <Cell fill="#03B26C" />
+                              <Cell fill="#E5E8EB" />
+                            </Pie>
+                            <Tooltip
+                              contentStyle={{
+                                backgroundColor: '#191F28',
+                                border: 'none',
+                                borderRadius: 12,
+                                color: '#FFFFFF',
+                                fontSize: 12,
+                              }}
+                              itemStyle={{ color: '#FFFFFF' }}
+                              formatter={(val) => [`${toSafeNumber(val).toLocaleString()}원`, '']}
+                            />
+                          </PieChart>
+                        </ResponsiveContainer>
+                        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                          <span className={`text-[34px] font-extrabold leading-none tracking-[-0.04em] tabular-nums ${yearSavingsRate > 0 ? 'text-[#03B26C]' : 'text-[#F04452]'}`}>
                             {yearSavingsRate}%
-                          </div>
-                          <div className="mt-1 text-sm text-gray-500">저축률</div>
+                          </span>
+                          <span className="mt-1 text-[12px] font-semibold text-[#8B95A1]">저축률</span>
                         </div>
                       </div>
-                    )}
-                  </div>
-                </section>
 
-                {/* 연간 요약 */}
-                <section className="overflow-hidden rounded-xl bg-white shadow-sm">
-                  <div className="border-b border-gray-200 px-5 py-3">
-                    <h3 className="text-base font-semibold text-gray-900">연간 요약</h3>
-                  </div>
-                  <div className="p-5">
-                    {isPending ? (
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div className="animate-pulse rounded-lg bg-white p-4 text-center shadow-sm">
-                          <div className="mb-2 h-10 w-24 bg-gray-200 mx-auto" />
-                          <div className="h-4 w-12 bg-gray-200 mx-auto" />
-                        </div>
-                        <div className="animate-pulse rounded-lg bg-white p-4 text-center shadow-sm">
-                          <div className="mb-2 h-10 w-24 bg-gray-200 mx-auto" />
-                          <div className="h-4 w-12 bg-gray-200 mx-auto" />
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div className="min-w-0 rounded-lg bg-white p-4 text-center shadow-sm">
-                          <div className="mb-2 min-w-0 whitespace-nowrap text-[clamp(2rem,8vw,3rem)] font-bold leading-tight text-green-600 tabular-nums sm:text-2xl">
+                      <div className="mt-4 grid grid-cols-2 gap-2.5">
+                        <div className="rounded-[16px] bg-[#E8FAF2] p-4 text-center">
+                          <div className="text-[11.5px] font-semibold text-[#028A54]">연간 저축</div>
+                          <div className="mt-1 truncate text-[18px] font-extrabold tracking-[-0.03em] tabular-nums text-[#03B26C]">
                             {yearSavings.toLocaleString()}원
                           </div>
-                          <div className="text-sm text-gray-500">연간 저축</div>
                         </div>
-                        <div className="min-w-0 rounded-lg bg-white p-4 text-center shadow-sm">
-                          <div className="mb-2 min-w-0 whitespace-nowrap text-[clamp(2rem,8vw,3rem)] font-bold leading-tight text-red-600 tabular-nums sm:text-2xl">
+                        <div className="rounded-[16px] bg-[#F7F8FA] p-4 text-center">
+                          <div className="text-[11.5px] font-semibold text-[#6B7684]">연간 지출</div>
+                          <div className="mt-1 truncate text-[18px] font-extrabold tracking-[-0.03em] tabular-nums text-[#191F28]">
                             {yearExpense.toLocaleString()}원
                           </div>
-                          <div className="text-sm text-gray-500">연간 지출</div>
                         </div>
                       </div>
-                    )}
-                  </div>
+                    </>
+                  )}
                 </section>
 
-                <section className="overflow-hidden rounded-xl bg-white shadow-sm">
-                  <div className="border-b border-gray-200 px-5 py-3">
-                    <h3 className="text-base font-semibold text-gray-900">카테고리별 월간 지출 추이</h3>
-                    <p className="mt-0.5 text-xs text-gray-500">계절에 따라 달라지는 소비 흐름을 한눈에 비교해보세요.</p>
+                {/* Monthly Category Trend */}
+                <section className="clarity-card overflow-hidden rounded-[24px] p-5">
+                  <div className="mb-4">
+                    <h3 className="text-[16px] font-bold tracking-[-0.02em] text-[#191F28]">카테고리별 월간 추이</h3>
+                    <p className="mt-0.5 text-[12px] text-[#8B95A1]">계절에 따라 달라지는 소비 흐름을 비교해보세요</p>
                   </div>
-                  <div className="p-5">
-                    <CategoryTrendChart
-                      key={`monthly-${selectedYear}`}
-                      records={yearlyRecords}
-                      period="monthly"
-                      year={selectedYear}
-                      isLoading={areTrendRecordsPending}
-                    />
-                  </div>
+                  <CategoryTrendChart
+                    key={`monthly-${selectedYear}`}
+                    records={yearlyRecords}
+                    period="monthly"
+                    year={selectedYear}
+                    isLoading={areTrendRecordsPending}
+                  />
                 </section>
-              </div>
-            </div>
-          )}
-        </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </PageReveal>
       </main>
-
     </div>
   );
 }

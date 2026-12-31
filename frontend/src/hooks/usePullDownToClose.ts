@@ -24,12 +24,13 @@ function findScrollableAncestor(target: EventTarget | null, boundary: HTMLDivEle
   return null;
 }
 
-export function usePullDownToClose({ onClose, threshold = 96, enabled = true }: UsePullDownToCloseOptions) {
+export function usePullDownToClose({ onClose, threshold = 88, enabled = true }: UsePullDownToCloseOptions) {
   const [translateY, setTranslateY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const startYRef = useRef<number | null>(null);
   const startXRef = useRef<number | null>(null);
+  const startTimeRef = useRef<number>(0);
   const currentYRef = useRef(0);
   const shouldDragRef = useRef(false);
 
@@ -42,6 +43,7 @@ export function usePullDownToClose({ onClose, threshold = 96, enabled = true }: 
 
     startYRef.current = e.touches[0].clientY;
     startXRef.current = e.touches[0].clientX;
+    startTimeRef.current = performance.now();
     currentYRef.current = 0;
     shouldDragRef.current = isAtTop;
     setIsDragging(false);
@@ -55,16 +57,14 @@ export function usePullDownToClose({ onClose, threshold = 96, enabled = true }: 
     const deltaX = e.touches[0].clientX - (startXRef.current ?? e.touches[0].clientX);
     const deltaY = e.touches[0].clientY - startYRef.current;
 
-    // 수평 제스처는 무시
     if (Math.abs(deltaX) > Math.abs(deltaY)) return;
     if (deltaY <= 0) return;
 
-    const next = deltaY * 0.95;
+    const next = deltaY <= 120 ? deltaY * 0.96 : 115.2 + (deltaY - 120) * 0.55;
     currentYRef.current = next;
     setTranslateY(next);
     setIsDragging(true);
 
-    // React touch 이벤트는 passive일 수 있어 cancelable일 때만 기본 동작을 막는다.
     if (e.cancelable) {
       e.preventDefault();
     }
@@ -73,7 +73,10 @@ export function usePullDownToClose({ onClose, threshold = 96, enabled = true }: 
   const finishDrag = () => {
     if (!enabled) return;
 
-    const shouldClose = currentYRef.current > threshold;
+    const elapsed = Math.max(16, performance.now() - startTimeRef.current);
+    const velocity = currentYRef.current / elapsed;
+    const shouldClose = currentYRef.current > threshold || (currentYRef.current > 42 && velocity > 0.55);
+
     startYRef.current = null;
     startXRef.current = null;
     currentYRef.current = 0;
@@ -88,12 +91,13 @@ export function usePullDownToClose({ onClose, threshold = 96, enabled = true }: 
 
   const panelStyle: CSSProperties = {
     transform: translateY ? `translateY(${translateY}px)` : undefined,
-    transition: isDragging ? 'none' : 'transform 0.18s ease',
+    transition: isDragging ? 'none' : 'transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
   };
 
   return {
     panelRef,
     panelStyle,
+    dragProgress: Math.min(1, translateY / threshold),
     panelTouch: {
       onTouchStart,
       onTouchMove,

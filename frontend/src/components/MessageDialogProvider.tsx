@@ -5,6 +5,7 @@ import {
   type MessageDialogOptions,
 } from '../services/message-dialog';
 import ModalShell from './ModalShell';
+import { Button } from './Button';
 
 interface OverlayController<TResult> {
   isOpen: boolean;
@@ -33,12 +34,6 @@ function MessageDialogOverlay({
 }: MessageDialogOverlayProps) {
   const primaryButtonRef = useRef<HTMLButtonElement | null>(null);
   const isDangerTone = options?.tone === 'danger';
-
-  const primaryButtonClass = isDangerTone
-    ? 'flex-1 rounded-xl border-2 border-red-200 bg-red-600 px-4 py-3 font-medium text-white transition-all hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2'
-    : 'flex-1 rounded-xl bg-blue-600 px-4 py-3 font-medium text-white transition-all hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2';
-  const secondaryButtonClass =
-    'flex-1 rounded-xl border-2 border-gray-200 px-4 py-3 font-medium text-gray-700 transition-all hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2';
 
   useEffect(() => {
     if (!isOpen) return;
@@ -81,8 +76,8 @@ function MessageDialogOverlay({
         if (options?.allowEscClose === false) return;
         onDismiss();
       }}
-      overlayClassName="fixed inset-0 z-[2000] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
-      panelClassName="w-full max-w-none rounded-t-2xl bg-white shadow-xl ring-1 ring-black/5 sm:max-w-sm sm:rounded-2xl"
+      overlayClassName="fixed inset-0 z-[2000] flex items-end justify-center bg-[#191F28]/44 backdrop-blur-[5px] p-0 sm:items-center sm:p-4"
+      panelClassName="clarity-sheet-surface w-full max-w-none rounded-t-[26px] sm:max-w-sm sm:rounded-[26px]"
       adjustForViewport
       panelProps={{
         role: type === 'alert' ? 'alertdialog' : 'dialog',
@@ -90,48 +85,52 @@ function MessageDialogOverlay({
         'aria-label': options?.title || message,
       }}
     >
-      <div className="border-b border-gray-100 px-6 py-5 sm:px-5 sm:py-4">
-        <h3 className="text-lg font-bold text-gray-900 sm:text-base sm:font-semibold">
+      <ModalShell.SheetHandle />
+      <div className="px-6 pb-4 pt-3 sm:pt-6">
+        {isDangerTone && (
+          <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-[14px] bg-[#FFEBEE] text-[#F04452]">
+            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+            </svg>
+          </div>
+        )}
+        <h3 className="text-[18px] font-bold leading-snug tracking-[-0.02em] text-[#191F28]">
           {options?.title || message}
         </h3>
-      </div>
-      {options?.description && (
-        <div className="px-6 py-5 sm:px-5 sm:py-4">
-          <p className="whitespace-pre-wrap text-base leading-7 text-gray-700 sm:text-sm sm:leading-6">
+        {options?.description && (
+          <p className="mt-2 whitespace-pre-wrap text-[14px] leading-relaxed text-[#4E5968]">
             {options.description}
           </p>
-        </div>
-      )}
-      <ModalShell.Footer className="border-gray-100 px-6 sm:px-5">
+        )}
+      </div>
+      <ModalShell.Footer className="border-t-0 bg-transparent px-6 pt-2">
         {type === 'confirm' && (
-          <div className="flex gap-3">
-            <button
-              type="button"
-              onClick={onDismiss}
-              className={secondaryButtonClass}
-            >
+          <div className="flex gap-2.5">
+            <Button variant="secondary" size="lg" onClick={onDismiss} className="flex-1">
               {options?.secondaryLabel || '취소'}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               ref={primaryButtonRef}
+              variant={isDangerTone ? 'danger' : 'primary'}
+              size="lg"
               onClick={onPrimary}
-              className={primaryButtonClass}
+              className="flex-1"
             >
               {options?.primaryLabel || '확인'}
-            </button>
+            </Button>
           </div>
         )}
         {type === 'alert' && (
           <div className="flex">
-            <button
-              type="button"
+            <Button
               ref={primaryButtonRef}
+              variant={isDangerTone ? 'danger' : 'primary'}
+              size="lg"
+              fullWidth
               onClick={onPrimary}
-              className={primaryButtonClass}
             >
               {options?.primaryLabel || '확인'}
-            </button>
+            </Button>
           </div>
         )}
       </ModalShell.Footer>
