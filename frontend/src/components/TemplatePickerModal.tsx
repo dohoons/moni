@@ -151,6 +151,7 @@ function SortableTemplateRow({
     >
       <span
         aria-label={canDrag ? '드래그 핸들' : '드래그 핸들(사용 불가)'}
+        data-no-pull-close="true"
         {...attributes}
         {...restListeners}
         onPointerDown={(event) => {

@@ -76,9 +76,12 @@ function MessageDialogOverlay({
         if (options?.allowEscClose === false) return;
         onDismiss();
       }}
-      overlayClassName="fixed inset-0 z-[2000] flex items-end justify-center bg-[#191F28]/44 backdrop-blur-[5px] p-0 sm:items-center sm:p-4"
-      panelClassName="clarity-sheet-surface w-full max-w-none rounded-t-[26px] sm:max-w-sm sm:rounded-[26px]"
+      variant="sheet"
+      sheetZIndexClassName="z-[2000]"
+      sheetBackdropClassName="bg-[#191F28]/44 backdrop-blur-[5px]"
+      sheetPanelMaxWidthClassName="sm:max-w-sm"
       adjustForViewport
+      pullToClose={options?.allowEscClose !== false}
       panelProps={{
         role: type === 'alert' ? 'alertdialog' : 'dialog',
         'aria-modal': true,

@@ -502,11 +502,9 @@ function DetailEntry({
       : initialParsed
         ? 'parsed'
         : 'empty';
-  const formKey = `${isOpen ? 'open' : 'closed'}|${sourceKey}`;
-
   return (
     <DetailEntryInner
-      key={formKey}
+      key={sourceKey}
       isOpen={isOpen}
       editRecord={editRecord}
       onClose={onClose}

@@ -1,10 +1,26 @@
-import { createContext, useContext, useEffect, useEffectEvent, useRef } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { createPortal } from 'react-dom';
+import {
+  animate,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  type AnimationPlaybackControlsWithThen,
+} from 'motion/react';
 import { RemoveScroll } from 'react-remove-scroll';
 import { useModalViewportAdjustment } from '../hooks/useModalViewportAdjustment';
 import { usePullDownToClose } from '../hooks/usePullDownToClose';
-import { EASE_OUT_EXPO, SPRING_SHEET } from './MotionPrimitives';
 
 const modalStack: symbol[] = [];
 
@@ -24,6 +40,37 @@ const removeModal = (id: symbol) => {
 };
 
 const isTopModal = (id: symbol) => modalStack[modalStack.length - 1] === id;
+
+const SHEET_BREAKPOINT_QUERY = '(max-width: 639.98px)';
+const EASE_SHEET_DISMISS: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const EASE_DRAG_DISMISS: [number, number, number, number] = [0.25, 0.85, 0.35, 1];
+const EASE_SMOOTH_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const SHEET_OPEN_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 40,
+  mass: 0.82,
+};
+const SHEET_CANCEL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 460,
+  damping: 40,
+  mass: 0.78,
+};
+
+const getIsBottomSheetLayout = () =>
+  typeof window !== 'undefined' ? window.matchMedia(SHEET_BREAKPOINT_QUERY).matches : false;
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+function assignRef<T>(ref: Ref<T> | undefined, value: T) {
+  if (!ref) return;
+  if (typeof ref === 'function') {
+    ref(value);
+    return;
+  }
+  ref.current = value;
+}
 
 interface ModalShellContextValue {
   keyboardOpen: boolean;
@@ -94,29 +141,286 @@ function ModalShell({
   pullToClose = false,
 }: ModalShellProps) {
   const modalIdRef = useRef(Symbol('modal-shell'));
-  const pullToCloseOptions = typeof pullToClose === 'boolean' ? { enabled: pullToClose } : pullToClose;
-  const pullDownToClose = usePullDownToClose({
-    onClose: onBackdropClick,
-    enabled: open && (pullToCloseOptions?.enabled ?? false),
-    threshold: pullToCloseOptions?.threshold,
-  });
+  const prefersReducedMotion = useReducedMotion();
+
+  const [isRendered, setIsRendered] = useState(open);
+  if (open && !isRendered) {
+    setIsRendered(true);
+  }
+
+  const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null);
+  const panelNodeRef = useRef<HTMLDivElement | null>(null);
+  const overlayNodeRef = useRef<HTMLDivElement | null>(null);
+
+  const openRef = useRef(open);
+  const closingByDragRef = useRef(false);
+  const animTokenRef = useRef(0);
+  const activeAnimationsRef = useRef<AnimationPlaybackControlsWithThen[]>([]);
+
+  const panelY = useMotionValue(0);
+  const panelScale = useMotionValue(1);
+  const panelOpacity = useMotionValue(1);
+  const backdropOpacity = useMotionValue(0);
+
+  const stopActiveAnimations = useCallback(() => {
+    const running = activeAnimationsRef.current;
+    if (running.length === 0) return;
+    activeAnimationsRef.current = [];
+    for (let i = 0; i < running.length; i += 1) {
+      running[i].stop();
+    }
+  }, []);
+
+  const onAfterCloseRef = useRef(onAfterClose);
+  useLayoutEffect(() => {
+    onAfterCloseRef.current = onAfterClose;
+  }, [onAfterClose]);
+
   const runEscClose = useEffectEvent(() => {
     (onEsc ?? onBackdropClick)();
   });
+
+  const getPanelHeight = useCallback(() => {
+    const el = panelNodeRef.current;
+    if (el && el.offsetHeight > 0) return el.offsetHeight;
+    return typeof window !== 'undefined' ? Math.round(window.innerHeight * 0.55) : 420;
+  }, []);
+
+  const playOpenAnimation = useCallback(() => {
+    stopActiveAnimations();
+    animTokenRef.current += 1;
+    closingByDragRef.current = false;
+
+    if (overlayNodeRef.current) {
+      overlayNodeRef.current.style.pointerEvents = '';
+    }
+
+    if (prefersReducedMotion) {
+      panelY.set(0);
+      panelScale.set(1);
+      panelOpacity.set(0);
+      backdropOpacity.set(0);
+      activeAnimationsRef.current = [
+        animate(backdropOpacity, 1, { duration: 0.12 }),
+        animate(panelOpacity, 1, { duration: 0.12 }),
+      ];
+      return;
+    }
+
+    const isBottomSheet = getIsBottomSheetLayout();
+    if (isBottomSheet) {
+      const startY = Math.max(getPanelHeight(), 260) + 20;
+      panelY.set(startY);
+      panelScale.set(1);
+      panelOpacity.set(1);
+      backdropOpacity.set(0);
+
+      activeAnimationsRef.current = [
+        animate(backdropOpacity, 1, { duration: 0.24, ease: EASE_SMOOTH_OUT }),
+        animate(panelY, 0, SHEET_OPEN_SPRING),
+      ];
+    } else {
+      panelY.set(16);
+      panelScale.set(0.96);
+      panelOpacity.set(0);
+      backdropOpacity.set(0);
+
+      activeAnimationsRef.current = [
+        animate(backdropOpacity, 1, { duration: 0.2, ease: EASE_SMOOTH_OUT }),
+        animate(panelOpacity, 1, { duration: 0.2, ease: EASE_SMOOTH_OUT }),
+        animate(panelY, 0, { duration: 0.22, ease: EASE_SMOOTH_OUT }),
+        animate(panelScale, 1, { duration: 0.22, ease: EASE_SMOOTH_OUT }),
+      ];
+    }
+  }, [backdropOpacity, getPanelHeight, panelOpacity, panelScale, panelY, prefersReducedMotion, stopActiveAnimations]);
+
+  const playExitAnimation = useCallback(
+    ({
+      fromDrag,
+      currentY,
+      velocity,
+    }: {
+      fromDrag: boolean;
+      currentY: number;
+      velocity: number;
+    }) => {
+      stopActiveAnimations();
+      const token = ++animTokenRef.current;
+
+      if (overlayNodeRef.current) {
+        overlayNodeRef.current.style.pointerEvents = 'none';
+      }
+
+      const controls: AnimationPlaybackControlsWithThen[] = [];
+
+      if (prefersReducedMotion) {
+        controls.push(
+          animate(backdropOpacity, 0, { duration: 0.12 }),
+          animate(panelOpacity, 0, { duration: 0.12 })
+        );
+      } else {
+        const isBottomSheet = getIsBottomSheetLayout();
+        if (isBottomSheet) {
+          const panelHeight = Math.max(getPanelHeight(), 260);
+          const targetY = panelHeight + 24;
+          const remaining = Math.max(0, targetY - currentY);
+
+          const duration = fromDrag
+            ? velocity > 300
+              ? clamp(remaining / Math.max(velocity, 950), 0.13, 0.24)
+              : clamp((remaining / panelHeight) * 0.24, 0.15, 0.24)
+            : 0.24;
+
+          const ease = fromDrag ? EASE_DRAG_DISMISS : EASE_SHEET_DISMISS;
+
+          panelOpacity.set(1);
+          panelScale.set(1);
+          controls.push(
+            animate(panelY, targetY, { duration, ease }),
+            animate(backdropOpacity, 0, {
+              duration: Math.max(0.12, duration * 0.92),
+              ease: fromDrag ? 'easeOut' : EASE_SHEET_DISMISS,
+            })
+          );
+        } else {
+          const duration = 0.18;
+          const targetY = fromDrag ? currentY + 56 : currentY + 14;
+          controls.push(
+            animate(panelY, targetY, { duration, ease: EASE_SHEET_DISMISS }),
+            animate(panelScale, 0.97, { duration, ease: EASE_SHEET_DISMISS }),
+            animate(panelOpacity, 0, { duration: 0.16, ease: 'easeOut' }),
+            animate(backdropOpacity, 0, { duration, ease: 'easeOut' })
+          );
+        }
+      }
+
+      activeAnimationsRef.current = controls;
+
+      void Promise.all(controls.map((control) => control.then(() => undefined))).then(() => {
+        if (animTokenRef.current !== token) return;
+
+        // Safety guard: if parent refused to close after drag-dismiss, restore panel cleanly.
+        if (fromDrag && openRef.current) {
+          closingByDragRef.current = false;
+          if (overlayNodeRef.current) {
+            overlayNodeRef.current.style.pointerEvents = '';
+          }
+          playOpenAnimation();
+          return;
+        }
+
+        closingByDragRef.current = false;
+        activeAnimationsRef.current = [];
+        setIsRendered(false);
+        onAfterCloseRef.current?.();
+      });
+    },
+    [
+      backdropOpacity,
+      getPanelHeight,
+      panelOpacity,
+      panelScale,
+      panelY,
+      playOpenAnimation,
+      prefersReducedMotion,
+      stopActiveAnimations,
+    ]
+  );
+
+  useLayoutEffect(() => {
+    openRef.current = open;
+    if (!isRendered) return;
+
+    if (open) {
+      playOpenAnimation();
+      return;
+    }
+
+    if (closingByDragRef.current) {
+      return;
+    }
+
+    playExitAnimation({
+      fromDrag: false,
+      currentY: panelY.get(),
+      velocity: 0,
+    });
+  }, [open, isRendered, panelY, playOpenAnimation, playExitAnimation]);
+
+  useEffect(
+    () => () => {
+      animTokenRef.current += 1;
+      stopActiveAnimations();
+    },
+    [stopActiveAnimations]
+  );
+
+  const pullToCloseOptions = typeof pullToClose === 'boolean' ? { enabled: pullToClose } : pullToClose;
+  const pullEnabled = open && (pullToCloseOptions?.enabled ?? false);
+
+  usePullDownToClose({
+    enabled: pullEnabled,
+    threshold: pullToCloseOptions?.threshold,
+    panelElement: panelNode,
+    onDragStart: () => {
+      stopActiveAnimations();
+    },
+    onDragMove: (offsetY) => {
+      const panelHeight = Math.max(getPanelHeight(), 260);
+      const progress = clamp(offsetY / panelHeight, 0, 1);
+
+      panelY.set(offsetY);
+      backdropOpacity.set(Math.max(0, 1 - progress * 0.9));
+
+      if (!getIsBottomSheetLayout()) {
+        panelOpacity.set(Math.max(0.3, 1 - progress * 0.55));
+      } else {
+        panelOpacity.set(1);
+      }
+    },
+    onDragCancel: (_offsetY, velocity) => {
+      stopActiveAnimations();
+      activeAnimationsRef.current = [
+        animate(panelY, 0, { ...SHEET_CANCEL_SPRING, velocity }),
+        animate(backdropOpacity, 1, { duration: 0.22, ease: EASE_SMOOTH_OUT }),
+        animate(panelOpacity, 1, { duration: 0.2, ease: EASE_SMOOTH_OUT }),
+      ];
+    },
+    onDragDismiss: (offsetY, velocity) => {
+      closingByDragRef.current = true;
+      playExitAnimation({
+        fromDrag: true,
+        currentY: offsetY,
+        velocity,
+      });
+      onBackdropClick();
+    },
+  });
+
   const { style: viewportStyle, keyboardInset } = useModalViewportAdjustment({
-    open,
+    open: isRendered,
     enabled: adjustForViewport,
     bottomGap: viewportBottomGap,
   });
+
+  const contextValue = useMemo(
+    () => ({ keyboardOpen: keyboardInset > 0 }),
+    [keyboardInset]
+  );
+
   const {
     onClick: panelOnClick,
     className: panelExtraClassName,
-    onTouchStart: panelTouchStart,
-    onTouchMove: panelTouchMove,
-    onTouchEnd: panelTouchEnd,
-    onTouchCancel: panelTouchCancel,
+    onDrag: _ignoredOnDrag,
+    onDragStart: _ignoredOnDragStart,
+    onDragEnd: _ignoredOnDragEnd,
+    onAnimationStart: _ignoredOnAnimationStart,
     ...restPanelProps
   } = panelProps ?? {};
+  void _ignoredOnDrag;
+  void _ignoredOnDragStart;
+  void _ignoredOnDragEnd;
+  void _ignoredOnAnimationStart;
 
   useEffect(() => {
     if (!open) return;
@@ -148,104 +452,105 @@ function ModalShell({
     };
   }, [open, closeOnEsc]);
 
+  const handleOverlayClick: NonNullable<HTMLAttributes<HTMLDivElement>['onClick']> = (event) => {
+    event.stopPropagation();
+    if (!open || closingByDragRef.current) return;
+    onBackdropClick();
+  };
+
   const handlePanelClick: NonNullable<HTMLAttributes<HTMLDivElement>['onClick']> = (event) => {
     event.stopPropagation();
     panelOnClick?.(event);
   };
-  const handlePanelTouchStart: NonNullable<HTMLAttributes<HTMLDivElement>['onTouchStart']> = (event) => {
-    pullDownToClose.panelTouch.onTouchStart(event);
-    panelTouchStart?.(event);
-  };
-  const handlePanelTouchMove: NonNullable<HTMLAttributes<HTMLDivElement>['onTouchMove']> = (event) => {
-    pullDownToClose.panelTouch.onTouchMove(event);
-    panelTouchMove?.(event);
-  };
-  const handlePanelTouchEnd: NonNullable<HTMLAttributes<HTMLDivElement>['onTouchEnd']> = (event) => {
-    pullDownToClose.panelTouch.onTouchEnd();
-    panelTouchEnd?.(event);
-  };
-  const handlePanelTouchCancel: NonNullable<HTMLAttributes<HTMLDivElement>['onTouchCancel']> = (event) => {
-    pullDownToClose.panelTouch.onTouchCancel();
-    panelTouchCancel?.(event);
-  };
-  const setPanelRef = (node: HTMLDivElement | null) => {
-    pullDownToClose.panelRef.current = node;
-    if (!panelRef) return;
-    if (typeof panelRef === 'function') {
-      panelRef(node);
-      return;
-    }
-    panelRef.current = node;
-  };
+
+  const setPanelRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      panelNodeRef.current = node;
+      setPanelNode(node);
+      assignRef(panelRef, node);
+    },
+    [panelRef]
+  );
 
   const mergedPanelStyle: CSSProperties | undefined =
-    panelStyle || pullDownToClose.panelStyle || viewportStyle
-      ? { ...panelStyle, ...pullDownToClose.panelStyle, ...viewportStyle }
-      : undefined;
+    panelStyle || viewportStyle ? { ...panelStyle, ...viewportStyle } : undefined;
 
-  const resolvedOverlayClassName =
+  const resolvedContainerClassName =
     variant === 'sheet'
       ? joinClassNames(
           'fixed inset-0 flex items-end justify-center overscroll-contain p-0 sm:items-center sm:p-4',
           sheetZIndexClassName,
-          sheetBackdropClassName,
-          overlayClassName
+          overlayClassName,
+          !open && 'pointer-events-none'
         )
-      : overlayClassName ??
-        'fixed inset-0 z-50 flex items-end justify-center overscroll-contain bg-[#191F28]/38 backdrop-blur-[5px] p-0 sm:items-center sm:p-4';
+      : joinClassNames(
+          overlayClassName ??
+            'fixed inset-0 z-50 flex items-end justify-center overscroll-contain p-0 sm:items-center sm:p-4',
+          !open && 'pointer-events-none'
+        );
+
+  const resolvedBackdropClassName =
+    variant === 'sheet'
+      ? joinClassNames('absolute inset-0', sheetBackdropClassName)
+      : joinClassNames('absolute inset-0', overlayClassName ? '' : 'bg-[#191F28]/38 backdrop-blur-[5px]');
 
   const resolvedPanelClassName =
     variant === 'sheet'
       ? joinClassNames(
-          'clarity-sheet-surface flex w-full max-w-none flex-col overflow-hidden rounded-t-[26px] sm:rounded-[26px]',
+          'clarity-sheet-surface relative z-10 flex w-full max-w-none flex-col overflow-hidden rounded-t-[26px] sm:rounded-[26px]',
           sheetPanelMaxHeightClassName,
           sheetPanelMaxWidthClassName,
           panelClassName
         )
-      : panelClassName ??
-        'clarity-sheet-surface w-full max-w-none overflow-hidden rounded-t-[26px] sm:max-w-md sm:rounded-[26px]';
+      : joinClassNames(
+          'relative z-10',
+          panelClassName ??
+            'clarity-sheet-surface w-full max-w-none overflow-hidden rounded-t-[26px] sm:max-w-md sm:rounded-[26px]'
+        );
+
+  const modalContent = isRendered ? (
+    <RemoveScroll enabled={isRendered} allowPinchZoom={allowPinchZoom} forwardProps>
+      <div
+        ref={overlayNodeRef}
+        className={resolvedContainerClassName}
+        style={overlayStyle}
+        onClick={handleOverlayClick}
+      >
+        {resolvedBackdropClassName.trim() !== 'absolute inset-0' && (
+          <motion.div
+            aria-hidden="true"
+            className={resolvedBackdropClassName}
+            style={{
+              opacity: backdropOpacity,
+              willChange: 'opacity',
+              transform: 'translateZ(0)',
+            }}
+          />
+        )}
+        <motion.div
+          {...restPanelProps}
+          ref={setPanelRef}
+          className={panelExtraClassName ? `${resolvedPanelClassName} ${panelExtraClassName}` : resolvedPanelClassName}
+          style={{
+            ...mergedPanelStyle,
+            y: panelY,
+            scale: panelScale,
+            opacity: panelOpacity,
+            willChange: 'transform, opacity',
+          }}
+          onClick={handlePanelClick}
+        >
+          {children}
+        </motion.div>
+      </div>
+    </RemoveScroll>
+  ) : null;
 
   return (
-    <ModalShellContext.Provider value={{ keyboardOpen: keyboardInset > 0 }}>
-      <AnimatePresence onExitComplete={() => onAfterClose?.()}>
-        {open && (
-          <RemoveScroll enabled={open} allowPinchZoom={allowPinchZoom}>
-            <motion.div
-              key="modal-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-              className={resolvedOverlayClassName}
-              style={overlayStyle}
-              onClick={open ? onBackdropClick : undefined}
-            >
-              <motion.div
-                key="modal-panel-wrapper"
-                initial={{ opacity: 0, y: 40, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 34, scale: 0.985 }}
-                transition={SPRING_SHEET}
-                className="flex w-full justify-center"
-              >
-                <div
-                  {...restPanelProps}
-                  className={panelExtraClassName ? `${resolvedPanelClassName} ${panelExtraClassName}` : resolvedPanelClassName}
-                  ref={setPanelRef}
-                  style={mergedPanelStyle}
-                  onClick={handlePanelClick}
-                  onTouchStart={handlePanelTouchStart}
-                  onTouchMove={handlePanelTouchMove}
-                  onTouchEnd={handlePanelTouchEnd}
-                  onTouchCancel={handlePanelTouchCancel}
-                >
-                  {children}
-                </div>
-              </motion.div>
-            </motion.div>
-          </RemoveScroll>
-        )}
-      </AnimatePresence>
+    <ModalShellContext.Provider value={contextValue}>
+      {modalContent && typeof document !== 'undefined'
+        ? createPortal(modalContent, document.body)
+        : modalContent}
     </ModalShellContext.Provider>
   );
 }
