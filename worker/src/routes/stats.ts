@@ -3,30 +3,48 @@ import type { AppEnv } from '../types';
 import { getTodayKstDate } from '../lib/crypto';
 import { requireAuth, requireScope } from '../middleware/auth';
 
-interface StatRow {
-  date: string;
-  amount: number;
-  category: string;
+interface MonthlyCategoryAggRow {
+  ym: string;
+  expense_category: string;
+  income_total: number;
+  expense_total: number;
+  net_total: number;
 }
 
-function getMonthRecords(records: StatRow[], year: number, month: number): StatRow[] {
-  const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
-  return records.filter((r) => r.date.startsWith(monthPrefix));
+interface DailyCategoryAggRow {
+  day: number;
+  expense_category: string;
+  expense_total: number;
 }
 
-function getDailyExpenses(records: StatRow[], year: number, month: number) {
-  const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
-  const monthExpenses = getMonthRecords(records, year, month).filter((r) => r.amount < 0);
-  const daysInMonth = new Date(year, month, 0).getDate();
+interface DailyExpenseAggRow {
+  day: number;
+  expense_total: number;
+}
 
-  const dailyTotals = new Map<number, number>();
-  for (const r of monthExpenses) {
-    const day = Number.parseInt(r.date.slice(8, 10), 10);
-    if (Number.isFinite(day)) {
-      dailyTotals.set(day, (dailyTotals.get(day) ?? 0) + Math.abs(r.amount));
-    }
-  }
+interface YearRangeRow {
+  min_year: string | null;
+  max_year: string | null;
+}
 
+interface MonthStats {
+  incomeTotal: number;
+  expenseTotal: number;
+  total: number;
+  byCategory: Record<string, number>;
+}
+
+function createEmptyMonthStats(): MonthStats {
+  return { incomeTotal: 0, expenseTotal: 0, total: 0, byCategory: {} };
+}
+
+function parseOptionalYear(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 1970 && parsed <= 2100 ? parsed : null;
+}
+
+function buildCumulativeDaily(dailyTotals: Map<number, number>, daysInMonth: number) {
   const result: Array<{ day: number; amount: number }> = [];
   let cumulative = 0;
   for (let day = 1; day <= daysInMonth; day++) {
@@ -34,28 +52,6 @@ function getDailyExpenses(records: StatRow[], year: number, month: number) {
     result.push({ day, amount: cumulative });
   }
   return result;
-}
-
-function getMonthStats(records: StatRow[], year: number, month: number) {
-  const monthRecords = getMonthRecords(records, year, month);
-  let total = 0;
-  let incomeTotal = 0;
-  let expenseTotal = 0;
-  const byCategory: Record<string, number> = {};
-
-  for (const r of monthRecords) {
-    total += r.amount;
-    if (r.amount > 0) {
-      incomeTotal += r.amount;
-    } else if (r.amount < 0) {
-      const absAmount = Math.abs(r.amount);
-      expenseTotal += absAmount;
-      const cat = r.category || '미분류';
-      byCategory[cat] = (byCategory[cat] ?? 0) + absAmount;
-    }
-  }
-
-  return { incomeTotal, expenseTotal, total, byCategory };
 }
 
 const statsRoutes = new Hono<AppEnv>();
@@ -76,43 +72,146 @@ statsRoutes.get('/', requireScope('read'), async (c) => {
   const prevYear = month === 1 ? year - 1 : year;
   const prevMonth = month === 1 ? 12 : month - 1;
 
-  // Query only the needed two-year range using the date index
+  const currentYm = `${year}-${String(month).padStart(2, '0')}`;
+  const prevYm = `${prevYear}-${String(prevMonth).padStart(2, '0')}`;
+  const currentDaysInMonth = new Date(year, month, 0).getDate();
+  const prevDaysInMonth = new Date(prevYear, prevMonth, 0).getDate();
+
   const startRange = `${year - 1}-01-01`;
   const endRange = `${year}-12-31`;
+  const currentMonthStart = `${currentYm}-01`;
+  const currentMonthEnd = `${currentYm}-${String(currentDaysInMonth).padStart(2, '0')}`;
+  const prevMonthStart = `${prevYm}-01`;
+  const prevMonthEnd = `${prevYm}-${String(prevDaysInMonth).padStart(2, '0')}`;
 
   const db = c.get('db');
-  const rows = await db.queryAll<StatRow>(
-    `SELECT date, amount, category
-     FROM records
-     WHERE date >= ? AND date <= ?`,
-    [startRange, endRange]
+  const [monthlyRows, currentDailyCategoryRows, prevDailyRows, yearRangeRow] = await Promise.all([
+    db.queryAll<MonthlyCategoryAggRow>(
+      `SELECT
+         substr(date, 1, 7) AS ym,
+         CASE WHEN amount < 0 THEN COALESCE(NULLIF(category, ''), '미분류') ELSE '' END AS expense_category,
+         SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END) AS income_total,
+         SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END) AS expense_total,
+         SUM(amount) AS net_total
+       FROM records
+       WHERE date >= ? AND date <= ?
+       GROUP BY ym, expense_category`,
+      [startRange, endRange]
+    ),
+    db.queryAll<DailyCategoryAggRow>(
+      `SELECT
+         CAST(substr(date, 9, 2) AS INTEGER) AS day,
+         COALESCE(NULLIF(category, ''), '미분류') AS expense_category,
+         SUM(-amount) AS expense_total
+       FROM records
+       WHERE date >= ? AND date <= ? AND amount < 0
+       GROUP BY day, expense_category`,
+      [currentMonthStart, currentMonthEnd]
+    ),
+    db.queryAll<DailyExpenseAggRow>(
+      `SELECT
+         CAST(substr(date, 9, 2) AS INTEGER) AS day,
+         SUM(-amount) AS expense_total
+       FROM records
+       WHERE date >= ? AND date <= ? AND amount < 0
+       GROUP BY day`,
+      [prevMonthStart, prevMonthEnd]
+    ),
+    db.queryFirst<YearRangeRow>(
+      `SELECT
+         (SELECT substr(date, 1, 4) FROM records ORDER BY date ASC LIMIT 1) AS min_year,
+         (SELECT substr(date, 1, 4) FROM records ORDER BY date DESC LIMIT 1) AS max_year`
+    ),
+  ]);
+
+  const currentMonth = createEmptyMonthStats();
+  const previousMonth = createEmptyMonthStats();
+  const yearMonthlyByCategory: Array<{ month: number; byCategory: Record<string, number> }> = Array.from(
+    { length: 12 },
+    (_, index) => ({ month: index + 1, byCategory: {} })
   );
-
-  const records: StatRow[] = rows.map((r) => ({
-    date: r.date,
-    amount: Number(r.amount) || 0,
-    category: r.category || '',
-  }));
-
-  const currentMonth = getMonthStats(records, year, month);
-  const previousMonth = getMonthStats(records, prevYear, prevMonth);
-  const currentMonthDaily = getDailyExpenses(records, year, month);
-  const previousMonthDaily = getDailyExpenses(records, prevYear, prevMonth);
 
   let yearIncome = 0;
   let yearSavings = 0;
   let yearExpense = 0;
-  for (let m = 1; m <= month; m++) {
-    const stats = getMonthStats(records, year, m);
-    yearIncome += stats.incomeTotal;
-    yearSavings += stats.total;
-    yearExpense += stats.expenseTotal;
+  let lastYearSavings = 0;
+
+  const yearPrefix = `${year}-`;
+  const lastYearPrefix = `${year - 1}-`;
+
+  for (const row of monthlyRows) {
+    const ym = row.ym || '';
+    const incomeTotal = Number(row.income_total) || 0;
+    const expenseTotal = Number(row.expense_total) || 0;
+    const netTotal = Number(row.net_total) || 0;
+    const category = row.expense_category || '미분류';
+
+    if (ym === currentYm) {
+      currentMonth.incomeTotal += incomeTotal;
+      currentMonth.expenseTotal += expenseTotal;
+      currentMonth.total += netTotal;
+      if (expenseTotal > 0) {
+        currentMonth.byCategory[category] = (currentMonth.byCategory[category] ?? 0) + expenseTotal;
+      }
+    }
+
+    if (ym === prevYm) {
+      previousMonth.incomeTotal += incomeTotal;
+      previousMonth.expenseTotal += expenseTotal;
+      previousMonth.total += netTotal;
+      if (expenseTotal > 0) {
+        previousMonth.byCategory[category] = (previousMonth.byCategory[category] ?? 0) + expenseTotal;
+      }
+    }
+
+    if (ym.startsWith(yearPrefix)) {
+      const m = Number.parseInt(ym.slice(5, 7), 10);
+      if (Number.isFinite(m) && m >= 1 && m <= 12) {
+        if (m <= month) {
+          yearIncome += incomeTotal;
+          yearSavings += netTotal;
+          yearExpense += expenseTotal;
+        }
+        if (expenseTotal > 0) {
+          const bucket = yearMonthlyByCategory[m - 1].byCategory;
+          bucket[category] = (bucket[category] ?? 0) + expenseTotal;
+        }
+      }
+    } else if (ym.startsWith(lastYearPrefix)) {
+      lastYearSavings += netTotal;
+    }
   }
 
-  const lastYearPrefix = String(year - 1);
-  const lastYearSavings = records
-    .filter((r) => r.date.startsWith(lastYearPrefix))
-    .reduce((sum, r) => sum + r.amount, 0);
+  const currentDailyTotals = new Map<number, number>();
+  const currentMonthDailyByCategory: Array<{ day: number; byCategory: Record<string, number> }> = Array.from(
+    { length: currentDaysInMonth },
+    (_, index) => ({ day: index + 1, byCategory: {} })
+  );
+
+  for (const row of currentDailyCategoryRows) {
+    const day = Number(row.day);
+    const expenseTotal = Number(row.expense_total) || 0;
+    if (!Number.isFinite(day) || day < 1 || day > currentDaysInMonth || expenseTotal <= 0) continue;
+    const category = row.expense_category || '미분류';
+    const bucket = currentMonthDailyByCategory[day - 1].byCategory;
+    bucket[category] = (bucket[category] ?? 0) + expenseTotal;
+    currentDailyTotals.set(day, (currentDailyTotals.get(day) ?? 0) + expenseTotal);
+  }
+
+  const prevDailyTotals = new Map<number, number>();
+  for (const row of prevDailyRows) {
+    const day = Number(row.day);
+    const expenseTotal = Number(row.expense_total) || 0;
+    if (!Number.isFinite(day) || day < 1 || day > prevDaysInMonth || expenseTotal <= 0) continue;
+    prevDailyTotals.set(day, (prevDailyTotals.get(day) ?? 0) + expenseTotal);
+  }
+
+  const currentMonthDaily = buildCumulativeDaily(currentDailyTotals, currentDaysInMonth);
+  const previousMonthDaily = buildCumulativeDaily(prevDailyTotals, prevDaysInMonth);
+  const availableYearRange = {
+    minYear: parseOptionalYear(yearRangeRow?.min_year),
+    maxYear: parseOptionalYear(yearRangeRow?.max_year),
+  };
 
   return c.json({
     success: true,
@@ -121,6 +220,9 @@ statsRoutes.get('/', requireScope('read'), async (c) => {
       previousMonth,
       currentMonthDaily,
       previousMonthDaily,
+      currentMonthDailyByCategory,
+      yearMonthlyByCategory,
+      availableYearRange,
       yearIncome,
       yearSavings,
       yearExpense,

@@ -4,7 +4,7 @@ import DetailEntry, { type Record as TransactionRecord } from '../components/Det
 import RecordListItem from '../components/RecordListItem';
 import EmptyState from '../components/EmptyState';
 import { useRecordsController } from '../hooks/useRecordsController';
-import { api } from '../services/api';
+import { api, type RecordsSummary } from '../services/api';
 import { formatDate } from '../lib/date';
 import { showAlert } from '../services/message-dialog';
 import type { ParsedInput } from '../lib/parser';
@@ -18,12 +18,24 @@ type SearchRecord = TransactionRecord & {
 
 const PAGE_SIZE = 40;
 
+function dedupeSearchRecords(list: SearchRecord[]): SearchRecord[] {
+  const seen = new Set<string>();
+  const result: SearchRecord[] = [];
+  for (const record of list) {
+    if (seen.has(record.id)) continue;
+    seen.add(record.id);
+    result.push(record);
+  }
+  return result;
+}
+
 function Search() {
   const { updateRecord, deleteRecord, toSnapshot } = useRecordsController();
 
   const [queryInput, setQueryInput] = useState('');
   const [searchedQuery, setSearchedQuery] = useState('');
   const [records, setRecords] = useState<SearchRecord[]>([]);
+  const [summary, setSummary] = useState<RecordsSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -53,8 +65,11 @@ function Search() {
       const nextRecords = response.data || [];
 
       setRecords(nextRecords);
+      setSummary(response.summary ?? null);
 
-      if (nextRecords.length === PAGE_SIZE) {
+      if (response.page) {
+        setCursor(response.page.hasMore ? response.page.nextCursor : null);
+      } else if (nextRecords.length === PAGE_SIZE) {
         const lastRecord = nextRecords[nextRecords.length - 1];
         setCursor(`${lastRecord.date}|${lastRecord.id}`);
       } else {
@@ -64,6 +79,7 @@ function Search() {
       console.error('Failed to search records:', err);
       setError(err instanceof Error && err.message ? err.message : '검색 중 오류가 발생했습니다.');
       setRecords([]);
+      setSummary(null);
       setCursor(null);
     } finally {
       setLoading(false);
@@ -90,13 +106,15 @@ function Search() {
         return;
       }
 
-      if (nextRecords.length === PAGE_SIZE) {
+      if (response.page) {
+        setCursor(response.page.hasMore ? response.page.nextCursor : null);
+      } else if (nextRecords.length === PAGE_SIZE) {
         const lastRecord = nextRecords[nextRecords.length - 1];
         setCursor(`${lastRecord.date}|${lastRecord.id}`);
       } else {
         setCursor(null);
       }
-      setRecords((prev) => [...prev, ...nextRecords]);
+      setRecords((prev) => dedupeSearchRecords([...prev, ...nextRecords]));
     } catch (err) {
       console.error('Failed to load more search results:', err);
       setError(err instanceof Error && err.message ? err.message : '검색 결과를 더 불러오지 못했습니다.');
@@ -116,7 +134,7 @@ function Search() {
           void loadMore();
         }
       },
-      { threshold: 0 }
+      { threshold: 0, rootMargin: '200px 0px' }
     );
 
     observer.observe(target);
@@ -145,6 +163,9 @@ function Search() {
   const handleUpdate = async (id: string, parsed: Partial<ParsedInput>, date: string) => {
     const targetRecord = records.find((record) => record.id === id);
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
+    const prevSummary = summary;
+    const nextAmount = parsed.amount !== undefined ? parsed.amount : targetRecord?.amount ?? 0;
+    const nextMemo = parsed.memo !== undefined ? parsed.memo || '' : targetRecord?.memo ?? '';
 
     setRecords((old) =>
       old.map((record) =>
@@ -152,8 +173,8 @@ function Search() {
           ? {
               ...record,
               _original: { ...record },
-              amount: parsed.amount !== undefined ? parsed.amount : record.amount,
-              memo: parsed.memo !== undefined ? parsed.memo || '' : record.memo,
+              amount: nextAmount,
+              memo: nextMemo,
               method: parsed.method !== undefined ? parsed.method : record.method,
               category: parsed.category !== undefined ? parsed.category : record.category,
               date,
@@ -169,10 +190,28 @@ function Search() {
         await showAlert('오프라인 상태입니다. 동기화 대기열에 추가되었습니다.');
       }
 
-      setRecords((old) => {
-        const loweredQuery = searchedQuery.toLowerCase();
+      const loweredQuery = searchedQuery.toLowerCase();
+      const stillMatches = nextMemo.toLowerCase().includes(loweredQuery);
 
-        return old
+      if (targetRecord && prevSummary) {
+        const oldAmount = targetRecord.amount;
+        const oldIncome = oldAmount > 0 ? oldAmount : 0;
+        const oldExpense = oldAmount < 0 ? Math.abs(oldAmount) : 0;
+        const newIncome = stillMatches && nextAmount > 0 ? nextAmount : 0;
+        const newExpense = stillMatches && nextAmount < 0 ? Math.abs(nextAmount) : 0;
+        const newAmount = stillMatches ? nextAmount : 0;
+
+        setSummary({
+          ...prevSummary,
+          totalCount: Math.max(0, prevSummary.totalCount - (stillMatches ? 0 : 1)),
+          totalAmount: prevSummary.totalAmount - oldAmount + newAmount,
+          incomeTotal: Math.max(0, prevSummary.incomeTotal - oldIncome + newIncome),
+          expenseTotal: Math.max(0, prevSummary.expenseTotal - oldExpense + newExpense),
+        });
+      }
+
+      setRecords((old) =>
+        old
           .map((record) =>
             record.id === id
               ? {
@@ -182,12 +221,13 @@ function Search() {
                 }
               : record
           )
-          .filter((record) => record.memo.toLowerCase().includes(loweredQuery));
-      });
+          .filter((record) => record.memo.toLowerCase().includes(loweredQuery))
+      );
     } catch (err) {
       console.error('Failed to update record:', err);
       await showAlert('기록 수정에 실패했습니다: ' + (err instanceof Error && err.message ? err.message : '알 수 없는 오류'));
 
+      setSummary(prevSummary);
       setRecords((old) =>
         old.map((record) =>
           record._original && record.id === id
@@ -201,6 +241,7 @@ function Search() {
   const handleDelete = async (id: string) => {
     const targetRecord = records.find((record) => record.id === id);
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
+    const prevSummary = summary;
 
     setRecords((old) =>
       old.map((record) => (record.id === id ? { ...record, _original: { ...record }, _isSaving: true } : record))
@@ -212,11 +253,23 @@ function Search() {
         await showAlert('오프라인 상태입니다. 동기화 대기열에 추가되었습니다.');
       }
 
+      if (targetRecord && prevSummary) {
+        const oldAmount = targetRecord.amount;
+        setSummary({
+          ...prevSummary,
+          totalCount: Math.max(0, prevSummary.totalCount - 1),
+          totalAmount: prevSummary.totalAmount - oldAmount,
+          incomeTotal: Math.max(0, prevSummary.incomeTotal - (oldAmount > 0 ? oldAmount : 0)),
+          expenseTotal: Math.max(0, prevSummary.expenseTotal - (oldAmount < 0 ? Math.abs(oldAmount) : 0)),
+        });
+      }
+
       setRecords((old) => old.filter((record) => record.id !== id));
     } catch (err) {
       console.error('Failed to delete record:', err);
       await showAlert('기록 삭제에 실패했습니다: ' + (err instanceof Error && err.message ? err.message : '알 수 없는 오류'));
 
+      setSummary(prevSummary);
       setRecords((old) =>
         old.map((record) =>
           record._original && record.id === id
@@ -258,16 +311,18 @@ function Search() {
     return Object.entries(groups).sort(([a], [b]) => b.localeCompare(a));
   }, [records]);
 
-  const resultTotal = useMemo(() => records.reduce((sum, r) => sum + r.amount, 0), [records]);
+  const loadedTotal = useMemo(() => records.reduce((sum, r) => sum + r.amount, 0), [records]);
+  const totalCount = summary ? summary.totalCount : records.length;
+  const resultTotal = summary ? summary.totalAmount : loadedTotal;
 
   return (
     <div className="min-h-[100dvh] bg-[#F2F4F6]">
       <header ref={headerRef} className="clarity-header-glass safe-area-top fixed left-0 right-0 top-0 z-20">
         <div className="safe-area-x mx-auto flex h-[3.5rem] max-w-2xl items-center justify-between sm:px-6">
           <h1 className="text-[19px] font-extrabold tracking-[-0.03em] text-[#191F28]">검색</h1>
-          {searchedQuery && records.length > 0 && (
+          {searchedQuery && totalCount > 0 && (
             <span className="rounded-[9px] bg-[#E8F3FF] px-2.5 py-1 text-[12px] font-semibold tabular-nums text-[#1B64DA]">
-              {records.length}건 · {resultTotal >= 0 ? '+' : ''}{resultTotal.toLocaleString()}원
+              {totalCount.toLocaleString()}건 · {resultTotal >= 0 ? '+' : ''}{resultTotal.toLocaleString()}원
             </span>
           )}
         </div>
@@ -346,7 +401,9 @@ function Search() {
                 <h2 className="text-[13.5px] font-bold text-[#4E5968]">
                   “{searchedQuery}” 검색 결과
                 </h2>
-                <span className="text-[12px] font-semibold tabular-nums text-[#8B95A1]">{records.length}건</span>
+                <span className="text-[12px] font-semibold tabular-nums text-[#8B95A1]">
+                  {totalCount.toLocaleString()}건
+                </span>
               </div>
 
               <div className="space-y-5">

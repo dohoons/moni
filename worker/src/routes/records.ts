@@ -40,13 +40,107 @@ function escapeLike(value: string): string {
   return value.replace(/[%_\\]/g, (ch) => `\\${ch}`);
 }
 
+interface RecordsSummaryRow {
+  total_count: number;
+  total_amount: number;
+  income_total: number;
+  expense_total: number;
+}
+
+interface YearRangeRow {
+  min_year: string | null;
+  max_year: string | null;
+}
+
+function parseOptionalYear(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 1970 && parsed <= 2100 ? parsed : null;
+}
+
+async function resolveCursorCondition(
+  db: AppEnv['Variables']['db'],
+  cursor: string | undefined
+): Promise<{ clause: string; params: SqlParam[] } | null> {
+  if (!cursor) return null;
+  const [cursorDate, cursorId] = cursor.split('|');
+  if (!cursorDate || !cursorId) return null;
+
+  const anchor = await db.queryFirst<{ date: string; created: string; id: string }>(
+    'SELECT date, created, id FROM records WHERE id = ?',
+    [cursorId]
+  );
+  if (anchor) {
+    return {
+      clause: '(date < ? OR (date = ? AND created < ?) OR (date = ? AND created = ? AND id < ?))',
+      params: [anchor.date, anchor.date, anchor.created, anchor.date, anchor.created, anchor.id],
+    };
+  }
+  return {
+    clause: '(date < ? OR (date = ? AND id < ?))',
+    params: [cursorDate, cursorDate, cursorId],
+  };
+}
+
+function paginateRows(rows: RecordRow[], limit: number) {
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const lastRow = pageRows[pageRows.length - 1];
+  const nextCursor = hasMore && lastRow ? `${lastRow.date}|${lastRow.id}` : null;
+  return {
+    data: pageRows.map(mapRecord),
+    page: { hasMore, nextCursor },
+  };
+}
+
+async function queryRecordsSummary(
+  db: AppEnv['Variables']['db'],
+  baseWhereClause: string,
+  baseParams: SqlParam[],
+  includeYearRange: boolean
+) {
+  const summaryPromise = db.queryFirst<RecordsSummaryRow>(
+    `SELECT
+       COUNT(*) AS total_count,
+       COALESCE(SUM(amount), 0) AS total_amount,
+       COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0) AS income_total,
+       COALESCE(SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END), 0) AS expense_total
+     FROM records
+     ${baseWhereClause}`,
+    baseParams
+  );
+
+  const yearRangePromise = includeYearRange
+    ? db.queryFirst<YearRangeRow>(
+        `SELECT
+           (SELECT substr(date, 1, 4) FROM records ORDER BY date ASC LIMIT 1) AS min_year,
+           (SELECT substr(date, 1, 4) FROM records ORDER BY date DESC LIMIT 1) AS max_year`
+      )
+    : Promise.resolve(null);
+
+  const [summaryRow, yearRangeRow] = await Promise.all([summaryPromise, yearRangePromise]);
+
+  return {
+    totalCount: Number(summaryRow?.total_count) || 0,
+    totalAmount: Number(summaryRow?.total_amount) || 0,
+    incomeTotal: Number(summaryRow?.income_total) || 0,
+    expenseTotal: Number(summaryRow?.expense_total) || 0,
+    ...(includeYearRange
+      ? {
+          minYear: parseOptionalYear(yearRangeRow?.min_year),
+          maxYear: parseOptionalYear(yearRangeRow?.max_year),
+        }
+      : {}),
+  };
+}
+
 const recordsRoutes = new Hono<AppEnv>();
 
 recordsRoutes.use('*', requireAuth);
 
 /**
  * GET /api/records
- * Supports startDate, endDate, limit, cursor ("date|id"), and optional q + fields.
+ * Supports startDate, endDate, limit, cursor ("date|id"), includeSummary=1, and optional q + fields.
  */
 recordsRoutes.get('/', requireScope('read'), async (c) => {
   const db = c.get('db');
@@ -55,66 +149,62 @@ recordsRoutes.get('/', requireScope('read'), async (c) => {
   const q = c.req.query('q')?.trim();
   const fieldsParam = c.req.query('fields');
   const cursor = c.req.query('cursor')?.trim();
+  const includeSummary = c.req.query('includeSummary') === '1' && !cursor;
   const limit = parseLimit(c.req.query('limit'), q ? 40 : 20, 500);
 
-  const conditions: string[] = [];
-  const params: SqlParam[] = [];
+  const baseConditions: string[] = [];
+  const baseParams: SqlParam[] = [];
 
   if (startDate) {
-    conditions.push('date >= ?');
-    params.push(startDate);
+    baseConditions.push('date >= ?');
+    baseParams.push(startDate);
   }
   if (endDate) {
-    conditions.push('date <= ?');
-    params.push(endDate);
+    baseConditions.push('date <= ?');
+    baseParams.push(endDate);
   }
   if (q) {
     const fields = normalizeSearchFields(fieldsParam);
     const pattern = `%${escapeLike(q)}%`;
     const orClauses = fields.map((field) => `${field} LIKE ? ESCAPE '\\' COLLATE NOCASE`);
-    conditions.push(`(${orClauses.join(' OR ')})`);
+    baseConditions.push(`(${orClauses.join(' OR ')})`);
     for (let i = 0; i < fields.length; i++) {
-      params.push(pattern);
+      baseParams.push(pattern);
     }
   }
 
-  if (cursor) {
-    const [cursorDate, cursorId] = cursor.split('|');
-    if (cursorDate && cursorId) {
-      const anchor = await db.queryFirst<{ date: string; created: string; id: string }>(
-        'SELECT date, created, id FROM records WHERE id = ?',
-        [cursorId]
-      );
-      if (anchor) {
-        conditions.push(
-          '(date < ? OR (date = ? AND created < ?) OR (date = ? AND created = ? AND id < ?))'
-        );
-        params.push(anchor.date, anchor.date, anchor.created, anchor.date, anchor.created, anchor.id);
-      } else {
-        conditions.push('(date < ? OR (date = ? AND id < ?))');
-        params.push(cursorDate, cursorDate, cursorId);
-      }
-    }
-  }
+  const cursorCond = await resolveCursorCondition(db, cursor);
+  const queryConditions = cursorCond ? [...baseConditions, cursorCond.clause] : baseConditions;
+  const queryParams = cursorCond ? [...baseParams, ...cursorCond.params] : baseParams;
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const rows = await db.queryAll<RecordRow>(
-    `SELECT id, date, amount, memo, method, category, created, updated
-     FROM records
-     ${whereClause}
-     ORDER BY date DESC, created DESC, id DESC
-     LIMIT ?`,
-    [...params, limit]
-  );
+  const baseWhereClause = baseConditions.length > 0 ? `WHERE ${baseConditions.join(' AND ')}` : '';
+  const whereClause = queryConditions.length > 0 ? `WHERE ${queryConditions.join(' AND ')}` : '';
+
+  const [rows, summary] = await Promise.all([
+    db.queryAll<RecordRow>(
+      `SELECT id, date, amount, memo, method, category, created, updated
+       FROM records
+       ${whereClause}
+       ORDER BY date DESC, created DESC, id DESC
+       LIMIT ?`,
+      [...queryParams, limit + 1]
+    ),
+    includeSummary ? queryRecordsSummary(db, baseWhereClause, baseParams, true) : Promise.resolve(undefined),
+  ]);
+
+  const { data, page } = paginateRows(rows, limit);
 
   return c.json({
     success: true,
-    data: rows.map(mapRecord),
+    data,
+    page,
+    ...(summary ? { summary } : {}),
   });
 });
 
 /**
  * GET /api/records/search
+ * Returns cursor-paginated matching records plus SQL-aggregated summary on the first page.
  */
 recordsRoutes.get('/search', requireScope('read'), async (c) => {
   const q = c.req.query('q')?.trim();
@@ -128,42 +218,37 @@ recordsRoutes.get('/search', requireScope('read'), async (c) => {
   const limit = parseLimit(c.req.query('limit'), 40, 200);
 
   const pattern = `%${escapeLike(q)}%`;
-  const conditions: string[] = [
+  const baseConditions: string[] = [
     `(${fields.map((field) => `${field} LIKE ? ESCAPE '\\' COLLATE NOCASE`).join(' OR ')})`,
   ];
-  const params: SqlParam[] = fields.map(() => pattern);
+  const baseParams: SqlParam[] = fields.map(() => pattern);
 
-  if (cursor) {
-    const [cursorDate, cursorId] = cursor.split('|');
-    if (cursorDate && cursorId) {
-      const anchor = await db.queryFirst<{ date: string; created: string; id: string }>(
-        'SELECT date, created, id FROM records WHERE id = ?',
-        [cursorId]
-      );
-      if (anchor) {
-        conditions.push(
-          '(date < ? OR (date = ? AND created < ?) OR (date = ? AND created = ? AND id < ?))'
-        );
-        params.push(anchor.date, anchor.date, anchor.created, anchor.date, anchor.created, anchor.id);
-      } else {
-        conditions.push('(date < ? OR (date = ? AND id < ?))');
-        params.push(cursorDate, cursorDate, cursorId);
-      }
-    }
-  }
+  const cursorCond = await resolveCursorCondition(db, cursor);
+  const queryConditions = cursorCond ? [...baseConditions, cursorCond.clause] : baseConditions;
+  const queryParams = cursorCond ? [...baseParams, ...cursorCond.params] : baseParams;
 
-  const rows = await db.queryAll<RecordRow>(
-    `SELECT id, date, amount, memo, method, category, created, updated
-     FROM records
-     WHERE ${conditions.join(' AND ')}
-     ORDER BY date DESC, created DESC, id DESC
-     LIMIT ?`,
-    [...params, limit]
-  );
+  const baseWhereClause = `WHERE ${baseConditions.join(' AND ')}`;
+  const whereClause = `WHERE ${queryConditions.join(' AND ')}`;
+
+  const [rows, summary] = await Promise.all([
+    db.queryAll<RecordRow>(
+      `SELECT id, date, amount, memo, method, category, created, updated
+       FROM records
+       ${whereClause}
+       ORDER BY date DESC, created DESC, id DESC
+       LIMIT ?`,
+      [...queryParams, limit + 1]
+    ),
+    !cursor ? queryRecordsSummary(db, baseWhereClause, baseParams, false) : Promise.resolve(undefined),
+  ]);
+
+  const { data, page } = paginateRows(rows, limit);
 
   return c.json({
     success: true,
-    data: rows.map(mapRecord),
+    data,
+    page,
+    ...(summary ? { summary } : {}),
   });
 });
 

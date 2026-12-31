@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { overlay } from 'overlay-kit';
@@ -9,8 +8,6 @@ import ChangeHistoryModal from '../components/ChangeHistoryModal';
 import { useRecordsController } from '../hooks/useRecordsController';
 import { PieChart, Pie, Cell, AreaChart, Area, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, ReferenceDot } from 'recharts';
 import YearMonthPickerModal from '../components/YearMonthPickerModal';
-import { api } from '../services/api';
-import type { ApiRecord } from '../services/api';
 import { getCategoryIcon, getCategoryMeta } from '../lib/categoryMeta';
 import { Button, IconButton } from '../components/Button';
 import { EASE_OUT_EXPO, PageReveal, SPRING_SNAPPY } from '../components/MotionPrimitives';
@@ -102,28 +99,31 @@ function StatsCardSkeleton() {
   );
 }
 
+type CategoryTrendBucket = {
+  label: string;
+  byCategory: Record<string, number>;
+};
+
 function CategoryTrendChart({
-  records,
+  buckets,
   period,
-  year,
-  month,
   isLoading,
 }: {
-  records: ApiRecord[];
+  buckets: CategoryTrendBucket[];
   period: TrendPeriod;
-  year: number;
-  month?: number;
   isLoading: boolean;
 }) {
   const categories = useMemo(() => {
     const totals = new Map<string, number>();
-    records.forEach((record) => {
-      if (record.amount >= 0) return;
-      const category = record.category || '미분류';
-      totals.set(category, (totals.get(category) || 0) + Math.abs(record.amount));
+    buckets.forEach((bucket) => {
+      Object.entries(bucket.byCategory).forEach(([category, amount]) => {
+        const value = Math.max(0, toSafeNumber(amount));
+        if (value <= 0) return;
+        totals.set(category, (totals.get(category) || 0) + value);
+      });
     });
     return Array.from(totals.entries()).sort((a, b) => b[1] - a[1]).map(([name]) => name);
-  }, [records]);
+  }, [buckets]);
 
   const [selected, setSelected] = useState<string[] | null>(null);
   const visibleCategories = selected === null
@@ -131,21 +131,43 @@ function CategoryTrendChart({
     : selected.filter((category) => categories.includes(category));
 
   const chartData = useMemo(() => {
-    const pointCount = period === 'daily' ? getDaysInMonth(year, month || 1) : 12;
-    const points: Array<Record<string, number | string>> = Array.from({ length: pointCount }, (_, index) => ({
-      label: period === 'daily' ? `${index + 1}일` : `${index + 1}월`,
-    }));
+    if (period === 'monthly') {
+      let firstActiveIndex = -1;
+      let lastActiveIndex = -1;
+      buckets.forEach((bucket, index) => {
+        const hasExpense = Object.values(bucket.byCategory).some((amount) => toSafeNumber(amount) > 0);
+        if (hasExpense) {
+          if (firstActiveIndex === -1) firstActiveIndex = index;
+          lastActiveIndex = index;
+        }
+      });
 
-    records.forEach((record) => {
-      if (record.amount >= 0) return;
-      const date = new Date(`${record.date}T00:00:00`);
-      const index = period === 'daily' ? date.getDate() - 1 : date.getMonth();
-      const category = record.category || '미분류';
-      if (!points[index]) return;
-      points[index][category] = toSafeNumber(points[index][category]) + Math.abs(record.amount);
+      return buckets.map((bucket, index) => {
+        const point: Record<string, number | string> = { label: bucket.label };
+        const isActiveRange = firstActiveIndex !== -1 && index >= firstActiveIndex && index <= lastActiveIndex;
+        categories.forEach((category) => {
+          const value = Math.max(0, toSafeNumber(bucket.byCategory[category]));
+          if (value > 0) {
+            point[category] = value;
+          } else if (isActiveRange) {
+            point[category] = 0;
+          }
+        });
+        return point;
+      });
+    }
+
+    return buckets.map((bucket) => {
+      const point: Record<string, number | string> = { label: bucket.label };
+      Object.entries(bucket.byCategory).forEach(([category, amount]) => {
+        const value = Math.max(0, toSafeNumber(amount));
+        if (value > 0) {
+          point[category] = value;
+        }
+      });
+      return point;
     });
-    return points;
-  }, [records, period, year, month]);
+  }, [buckets, categories, period]);
 
   const toggleCategory = (category: string) => {
     const current = selected ?? categories.slice(0, 4);
@@ -282,21 +304,33 @@ function Stats() {
   const yearlyCutoffMonth = selectedYear < defaultYear ? 12 : defaultMonth;
   const statsMonth = activeTab === 'yearly' ? yearlyCutoffMonth : selectedMonth;
   const { data: stats, isPending, error, refetch } = useStats(selectedYear, statsMonth);
-  const { data: yearlyRecords = [], isPending: areTrendRecordsPending } = useQuery<ApiRecord[]>({
-    queryKey: ['stats-category-trends', selectedYear],
-    queryFn: async () => {
-      const response = await api.getRecords({
-        startDate: `${selectedYear}-01-01`,
-        endDate: `${selectedYear}-12-31`,
-        limit: 10000,
-      });
-      return response.data || [];
-    },
-  });
-  const monthlyTrendRecords = useMemo(
-    () => yearlyRecords.filter((record) => record.date.startsWith(`${selectedYear}-${String(selectedMonth).padStart(2, '0')}`)),
-    [yearlyRecords, selectedYear, selectedMonth]
-  );
+  const dailyCategoryBuckets = useMemo<CategoryTrendBucket[]>(() => {
+    const raw = stats?.currentMonthDailyByCategory;
+    if (raw && raw.length > 0) {
+      return raw.map((item) => ({
+        label: `${item.day}일`,
+        byCategory: item.byCategory,
+      }));
+    }
+    const days = getDaysInMonth(selectedYear, selectedMonth);
+    return Array.from({ length: days }, (_, index) => ({
+      label: `${index + 1}일`,
+      byCategory: EMPTY_BY_CATEGORY,
+    }));
+  }, [stats?.currentMonthDailyByCategory, selectedYear, selectedMonth]);
+  const monthlyCategoryBuckets = useMemo<CategoryTrendBucket[]>(() => {
+    const raw = stats?.yearMonthlyByCategory;
+    if (raw && raw.length > 0) {
+      return raw.map((item) => ({
+        label: `${item.month}월`,
+        byCategory: item.byCategory,
+      }));
+    }
+    return Array.from({ length: 12 }, (_, index) => ({
+      label: `${index + 1}월`,
+      byCategory: EMPTY_BY_CATEGORY,
+    }));
+  }, [stats?.yearMonthlyByCategory]);
 
   useEffect(() => {
     const currentYear = searchParams.get('year');
@@ -315,10 +349,21 @@ function Stats() {
   }, [selectedYear, selectedMonth, searchParams, setSearchParams]);
 
   const currentYear = defaultYear;
-  const years = Array.from({ length: 5 }, (_, i) => currentYear - i);
+  const minYear = Math.min(
+    currentYear - 4,
+    stats?.availableYearRange?.minYear ?? currentYear,
+    selectedYear
+  );
+  const maxYear = Math.max(
+    currentYear,
+    stats?.availableYearRange?.maxYear ?? currentYear,
+    selectedYear
+  );
+  const years = useMemo(
+    () => Array.from({ length: maxYear - minYear + 1 }, (_, i) => maxYear - i),
+    [minYear, maxYear]
+  );
   const months = Array.from({ length: 12 }, (_, i) => i + 1);
-  const minYear = years[years.length - 1];
-  const maxYear = years[0];
   const isPrevDisabled = selectedYear === minYear && selectedMonth === 1;
   const isNextDisabled = selectedYear === maxYear && selectedMonth === 12;
 
@@ -753,11 +798,9 @@ function Stats() {
                   </div>
                   <CategoryTrendChart
                     key={`daily-${selectedYear}-${selectedMonth}`}
-                    records={monthlyTrendRecords}
+                    buckets={dailyCategoryBuckets}
                     period="daily"
-                    year={selectedYear}
-                    month={selectedMonth}
-                    isLoading={areTrendRecordsPending}
+                    isLoading={isPending}
                   />
                 </section>
 
@@ -1025,10 +1068,9 @@ function Stats() {
                   </div>
                   <CategoryTrendChart
                     key={`monthly-${selectedYear}`}
-                    records={yearlyRecords}
+                    buckets={monthlyCategoryBuckets}
                     period="monthly"
-                    year={selectedYear}
-                    isLoading={areTrendRecordsPending}
+                    isLoading={isPending}
                   />
                 </section>
               </motion.div>

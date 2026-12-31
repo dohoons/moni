@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { overlay } from 'overlay-kit';
 import DetailEntry, { type Record as TransactionRecord } from '../components/DetailEntry';
@@ -11,7 +11,7 @@ import ErrorState from '../components/ErrorState';
 import EmptyState from '../components/EmptyState';
 import { useRecordsController } from '../hooks/useRecordsController';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
-import { api } from '../services/api';
+import { api, type RecordsSummary } from '../services/api';
 import { formatDate, getMonthRange } from '../lib/date';
 import type { ParsedInput } from '../lib/parser';
 import { showAlert } from '../services/message-dialog';
@@ -32,13 +32,50 @@ type ArchiveRecord = TransactionRecord & {
   _original?: TransactionRecord;
 };
 
-const isDateInCurrentMonth = (date: string, yearMonth: { year: number; month: number }) => {
-  const target = new Date(date);
-  if (Number.isNaN(target.getTime())) return false;
-  return target.getFullYear() === yearMonth.year && target.getMonth() + 1 === yearMonth.month;
+type ArchivePage = {
+  records: ArchiveRecord[];
+  nextCursor: string | null;
+  summary?: RecordsSummary;
 };
 
-const MONTH_FETCH_LIMIT = 99999;
+const isDateInCurrentMonth = (date: string, yearMonth: { year: number; month: number }) => {
+  const monthPrefix = `${yearMonth.year}-${String(yearMonth.month).padStart(2, '0')}`;
+  return date.startsWith(monthPrefix);
+};
+
+function dedupeArchiveRecords(list: ArchiveRecord[]): ArchiveRecord[] {
+  const seen = new Set<string>();
+  const result: ArchiveRecord[] = [];
+  for (const record of list) {
+    if (seen.has(record.id)) continue;
+    seen.add(record.id);
+    result.push(record);
+  }
+  return result;
+}
+
+function adjustSummary(
+  summary: RecordsSummary | undefined,
+  oldAmount: number,
+  nextAmount: number | null
+): RecordsSummary | undefined {
+  if (!summary) return summary;
+  const oldIncome = oldAmount > 0 ? oldAmount : 0;
+  const oldExpense = oldAmount < 0 ? Math.abs(oldAmount) : 0;
+  const newIncome = nextAmount !== null && nextAmount > 0 ? nextAmount : 0;
+  const newExpense = nextAmount !== null && nextAmount < 0 ? Math.abs(nextAmount) : 0;
+  const newTotal = nextAmount !== null ? nextAmount : 0;
+
+  return {
+    ...summary,
+    totalCount: Math.max(0, summary.totalCount - (nextAmount === null ? 1 : 0)),
+    totalAmount: summary.totalAmount - oldAmount + newTotal,
+    incomeTotal: Math.max(0, summary.incomeTotal - oldIncome + newIncome),
+    expenseTotal: Math.max(0, summary.expenseTotal - oldExpense + newExpense),
+  };
+}
+
+const PAGE_SIZE = 60;
 const STICKY_TITLEBAR_GAP = 8;
 
 function Archive() {
@@ -63,30 +100,74 @@ function Archive() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
   const monthSummaryRef = useRef<HTMLDivElement>(null);
+  const observerTarget = useRef<HTMLDivElement>(null);
   const [stickyOffsets, setStickyOffsets] = useState({
     titleBarBottom: 60,
     dayHeadingTop: 184,
   });
 
   const {
-    data: records = [],
+    data,
     isPending,
     isFetching,
+    isFetchingNextPage,
+    hasNextPage,
     error,
     refetch: loadRecords,
-  } = useQuery<ArchiveRecord[]>({
-    queryKey: ['archive', yearMonth.year, yearMonth.month],
-    queryFn: async () => {
+    fetchNextPage,
+  } = useInfiniteQuery<ArchivePage, Error, InfiniteData<ArchivePage>, readonly ['archive', number, number], string | null>({
+    queryKey: ['archive', yearMonth.year, yearMonth.month] as const,
+    initialPageParam: null,
+    queryFn: async ({ pageParam }) => {
       const { startDate, endDate } = getMonthRange(yearMonth.year, yearMonth.month);
       const response = await api.getRecords({
         startDate,
         endDate,
-        limit: MONTH_FETCH_LIMIT,
+        limit: PAGE_SIZE,
+        cursor: pageParam ?? undefined,
+        includeSummary: !pageParam,
       });
-      return response.data || [];
+      const pageRecords = response.data || [];
+      const nextCursor = response.page
+        ? response.page.hasMore
+          ? response.page.nextCursor
+          : null
+        : pageRecords.length === PAGE_SIZE && pageRecords.length > 0
+          ? `${pageRecords[pageRecords.length - 1].date}|${pageRecords[pageRecords.length - 1].id}`
+          : null;
+
+      return {
+        records: pageRecords,
+        nextCursor,
+        summary: response.summary,
+      };
     },
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     staleTime: 5 * 60 * 1000,
   });
+
+  const records = useMemo(
+    () => dedupeArchiveRecords((data?.pages ?? []).flatMap((page) => page.records)),
+    [data]
+  );
+  const monthSummary = data?.pages[0]?.summary;
+
+  useEffect(() => {
+    const target = observerTarget.current;
+    if (!target || !hasNextPage || isFetchingNextPage) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          void fetchNextPage();
+        }
+      },
+      { threshold: 0, rootMargin: '240px 0px' }
+    );
+
+    observer.observe(target);
+    return () => observer.unobserve(target);
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   const {
     refreshSource,
@@ -165,6 +246,13 @@ function Archive() {
   }, [records]);
 
   const { monthlyIncome, monthlyExpense, monthlyTotal } = useMemo(() => {
+    if (monthSummary) {
+      return {
+        monthlyIncome: monthSummary.incomeTotal,
+        monthlyExpense: monthSummary.expenseTotal,
+        monthlyTotal: monthSummary.totalAmount,
+      };
+    }
     let income = 0;
     let expense = 0;
     records.forEach((r) => {
@@ -172,7 +260,7 @@ function Archive() {
       else expense += Math.abs(r.amount);
     });
     return { monthlyIncome: income, monthlyExpense: expense, monthlyTotal: income - expense };
-  }, [records]);
+  }, [monthSummary, records]);
 
   const handlePrevMonth = () => {
     setYearMonth((prev) => {
@@ -199,12 +287,10 @@ function Archive() {
   };
 
   const years = useMemo(() => {
-    const recentYears = Array.from({ length: 7 }, (_, i) => defaultYear - i);
-    if (recentYears.includes(yearMonth.year)) {
-      return recentYears;
-    }
-    return [...recentYears, yearMonth.year].sort((a, b) => b - a);
-  }, [defaultYear, yearMonth.year]);
+    const minYear = Math.min(defaultYear - 6, monthSummary?.minYear ?? defaultYear, yearMonth.year);
+    const maxYear = Math.max(defaultYear, monthSummary?.maxYear ?? defaultYear, yearMonth.year);
+    return Array.from({ length: maxYear - minYear + 1 }, (_, i) => maxYear - i);
+  }, [defaultYear, monthSummary?.minYear, monthSummary?.maxYear, yearMonth.year]);
 
   const months = useMemo(() => Array.from({ length: 12 }, (_, i) => i + 1), []);
 
@@ -231,27 +317,40 @@ function Archive() {
   const handleUpdate = async (id: string, parsed: Partial<ParsedInput>, date: string) => {
     const archiveQueryKey = ['archive', yearMonth.year, yearMonth.month] as const;
     await queryClient.cancelQueries({ queryKey: archiveQueryKey });
-    const currentRecords = queryClient.getQueryData<ArchiveRecord[]>(archiveQueryKey) ?? records;
-    const targetRecord = currentRecords.find((record) => record.id === id);
+    const previousData = queryClient.getQueryData<InfiniteData<ArchivePage>>(archiveQueryKey);
+    const targetRecord = records.find((record) => record.id === id);
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
+    const nextAmount = parsed.amount !== undefined ? parsed.amount : targetRecord?.amount ?? 0;
+    const staysInMonth = isDateInCurrentMonth(date, yearMonth);
 
-    queryClient.setQueryData<ArchiveRecord[]>(archiveQueryKey, (old = []) =>
-      old.map(r => {
-        if (r.id === id) {
-          return {
-            ...r,
-            _original: { ...r },
-            amount: parsed.amount !== undefined ? parsed.amount : r.amount,
-            memo: parsed.memo !== undefined ? (parsed.memo || '') : r.memo,
-            method: parsed.method !== undefined ? parsed.method : r.method,
-            category: parsed.category !== undefined ? parsed.category : r.category,
-            date,
-            _isSaving: true,
-          };
-        }
-        return r;
-      })
-    );
+    queryClient.setQueryData<InfiniteData<ArchivePage>>(archiveQueryKey, (old) => {
+      if (!old) return old;
+      return {
+        ...old,
+        pages: old.pages.map((page, pageIndex) => ({
+          ...page,
+          summary:
+            pageIndex === 0 && targetRecord
+              ? adjustSummary(page.summary, targetRecord.amount, staysInMonth ? nextAmount : null)
+              : page.summary,
+          records: page.records.map((r) => {
+            if (r.id === id) {
+              return {
+                ...r,
+                _original: { ...r },
+                amount: nextAmount,
+                memo: parsed.memo !== undefined ? (parsed.memo || '') : r.memo,
+                method: parsed.method !== undefined ? parsed.method : r.method,
+                category: parsed.category !== undefined ? parsed.category : r.category,
+                date,
+                _isSaving: true,
+              };
+            }
+            return r;
+          }),
+        })),
+      };
+    });
 
     try {
       const result = await updateRecord(id, parsed, date, beforeSnapshot);
@@ -260,32 +359,54 @@ function Archive() {
         await showAlert('오프라인 상태입니다. 동기화 대기열에 추가되었습니다.');
       }
 
-      queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
-        old.map(r => r.id === id ? { ...r, _isSaving: false, _original: undefined } : r)
-      );
+      queryClient.setQueryData<InfiniteData<ArchivePage>>(archiveQueryKey, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            records: staysInMonth
+              ? page.records.map((r) =>
+                  r.id === id ? { ...r, _isSaving: false, _original: undefined } : r
+                )
+              : page.records.filter((r) => r.id !== id),
+          })),
+        };
+      });
 
-      if (!isDateInCurrentMonth(date, yearMonth)) {
+      if (!staysInMonth) {
         await loadRecords();
       }
     } catch (error) {
       console.error('Failed to update record:', error);
       await showAlert('기록 수정에 실패했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'));
-      queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
-        old.map(r => r._original && r.id === id ? r._original : r)
-      );
+      queryClient.setQueryData(archiveQueryKey, previousData);
     }
   };
 
   const handleDelete = async (id: string) => {
     const archiveQueryKey = ['archive', yearMonth.year, yearMonth.month] as const;
     await queryClient.cancelQueries({ queryKey: archiveQueryKey });
-    const currentRecords = queryClient.getQueryData<ArchiveRecord[]>(archiveQueryKey) ?? records;
-    const targetRecord = currentRecords.find((record) => record.id === id);
+    const previousData = queryClient.getQueryData<InfiniteData<ArchivePage>>(archiveQueryKey);
+    const targetRecord = records.find((record) => record.id === id);
     const beforeSnapshot = targetRecord ? toSnapshot(targetRecord) : null;
 
-    queryClient.setQueryData<ArchiveRecord[]>(archiveQueryKey, (old = []) =>
-      old.map(r => r.id === id ? { ...r, _original: { ...r }, _isSaving: true } : r)
-    );
+    queryClient.setQueryData<InfiniteData<ArchivePage>>(archiveQueryKey, (old) => {
+      if (!old) return old;
+      return {
+        ...old,
+        pages: old.pages.map((page, pageIndex) => ({
+          ...page,
+          summary:
+            pageIndex === 0 && targetRecord
+              ? adjustSummary(page.summary, targetRecord.amount, null)
+              : page.summary,
+          records: page.records.map((r) =>
+            r.id === id ? { ...r, _original: { ...r }, _isSaving: true } : r
+          ),
+        })),
+      };
+    });
 
     try {
       const result = await deleteRecord(id, beforeSnapshot);
@@ -294,15 +415,20 @@ function Archive() {
         await showAlert('오프라인 상태입니다. 동기화 대기열에 추가되었습니다.');
       }
 
-      queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
-        old.filter(r => r.id !== id)
-      );
+      queryClient.setQueryData<InfiniteData<ArchivePage>>(archiveQueryKey, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            records: page.records.filter((r) => r.id !== id),
+          })),
+        };
+      });
     } catch (error) {
       console.error('Failed to delete record:', error);
       await showAlert('기록 삭제에 실패했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'));
-      queryClient.setQueryData<ArchiveRecord[]>(['archive', yearMonth.year, yearMonth.month], (old = []) =>
-        old.map(r => r._original && r.id === id ? { ...r._original, _isSaving: false } : r)
-      );
+      queryClient.setQueryData(archiveQueryKey, previousData);
     }
   };
 
@@ -347,12 +473,12 @@ function Archive() {
               variant="ghost"
               size="sm"
               onClick={() => void handleManualRefresh()}
-              disabled={isRefreshing || (isFetching && !isPending) || isPending}
-              aria-label={isRefreshing || (isFetching && !isPending) ? '새로고침 중' : '새로고침'}
+              disabled={isRefreshing || (isFetching && !isPending && !isFetchingNextPage) || isPending}
+              aria-label={isRefreshing || (isFetching && !isPending && !isFetchingNextPage) ? '새로고침 중' : '새로고침'}
             >
               <motion.svg
-                animate={isRefreshing || (isFetching && !isPending) ? { rotate: 360 } : { rotate: 0 }}
-                transition={isRefreshing || (isFetching && !isPending) ? { repeat: Infinity, duration: 0.85, ease: 'linear' } : { duration: 0.25 }}
+                animate={isRefreshing || (isFetching && !isPending && !isFetchingNextPage) ? { rotate: 360 } : { rotate: 0 }}
+                transition={isRefreshing || (isFetching && !isPending && !isFetchingNextPage) ? { repeat: Infinity, duration: 0.85, ease: 'linear' } : { duration: 0.25 }}
                 className="h-[18px] w-[18px]"
                 fill="none"
                 viewBox="0 0 24 24"
@@ -504,6 +630,12 @@ function Archive() {
                   </div>
                 );
               })}
+
+              <div ref={observerTarget} className="h-6" />
+
+              {isFetchingNextPage && (
+                <div className="py-2 text-center text-[13px] font-medium text-[#8B95A1]">더 불러오는 중...</div>
+              )}
             </div>
           )}
         </PageReveal>

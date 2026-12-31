@@ -87,7 +87,6 @@ export function useSync(): UseSyncResult {
 
       // 캐시 무효화하여 데이터 갱신
       queryClient.invalidateQueries({ queryKey: ['stats'] });
-      queryClient.invalidateQueries({ queryKey: ['stats-category-trends'] });
       queryClient.invalidateQueries({ queryKey: ['archive'] });
       queryClient.invalidateQueries({ queryKey: ['records'] });
     } finally {
@@ -101,7 +100,6 @@ export function useSync(): UseSyncResult {
     void queryClient.invalidateQueries({ queryKey: ['records'], refetchType: 'none' });
     void queryClient.invalidateQueries({ queryKey: ['archive'], refetchType: 'none' });
     void queryClient.invalidateQueries({ queryKey: ['stats'], refetchType: 'none' });
-    void queryClient.invalidateQueries({ queryKey: ['stats-category-trends'], refetchType: 'none' });
   }, [queryClient]);
 
   // createRecord Mutation

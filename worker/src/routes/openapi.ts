@@ -62,8 +62,9 @@ openApiRoutes.get('/', (c) => {
             { name: 'fields', in: 'query', schema: { type: 'string' }, description: 'Comma-separated: memo,category,method' },
             { name: 'limit', in: 'query', schema: { type: 'integer', default: 20, maximum: 500 } },
             { name: 'cursor', in: 'query', schema: { type: 'string' }, description: 'date|id cursor from previous page' },
+            { name: 'includeSummary', in: 'query', schema: { type: 'string', enum: ['1'] }, description: 'Include SQL-aggregated count/income/expense/net summary on first page' },
           ],
-          responses: { '200': { description: 'Record list' } },
+          responses: { '200': { description: 'Cursor-paginated record list with page metadata and optional summary' } },
         },
         post: {
           summary: 'Create a ledger record (requires scope: append or write)',

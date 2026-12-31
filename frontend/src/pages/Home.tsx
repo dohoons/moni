@@ -120,7 +120,9 @@ function Home() {
     queryFn: async () => {
       const response = await api.getRecords({ limit: PAGE_SIZE });
       const serverRecords = response.data || [];
-      if (serverRecords.length === PAGE_SIZE) {
+      if (response.page) {
+        setCursor(response.page.hasMore ? response.page.nextCursor : null);
+      } else if (serverRecords.length === PAGE_SIZE) {
         const lastRecord = serverRecords[serverRecords.length - 1];
         setCursor(`${lastRecord.date}|${lastRecord.id}`);
       } else {
@@ -191,8 +193,12 @@ function Home() {
       const response = await api.getRecords({ limit: PAGE_SIZE, cursor });
       const nextRecords = response.data || [];
       if (nextRecords.length > 0) {
-        const lastRecord = nextRecords[nextRecords.length - 1];
-        setCursor(nextRecords.length === PAGE_SIZE ? `${lastRecord.date}|${lastRecord.id}` : null);
+        if (response.page) {
+          setCursor(response.page.hasMore ? response.page.nextCursor : null);
+        } else {
+          const lastRecord = nextRecords[nextRecords.length - 1];
+          setCursor(nextRecords.length === PAGE_SIZE ? `${lastRecord.date}|${lastRecord.id}` : null);
+        }
         queryClient.setQueryData(['records'], (old: RecordWithMeta[] = []) =>
           dedupeRecordsById([...old, ...nextRecords])
         );

@@ -2,9 +2,25 @@ import type { ParsedInput } from '../lib/parser';
 import type { PaymentMethod } from '../constants';
 import { getTodayDate } from '../lib/date';
 
+export interface PageInfo {
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+export interface RecordsSummary {
+  totalCount: number;
+  totalAmount: number;
+  incomeTotal: number;
+  expenseTotal: number;
+  minYear?: number | null;
+  maxYear?: number | null;
+}
+
 export interface ApiResponse<T = unknown> {
   success: boolean;
   data?: T;
+  page?: PageInfo;
+  summary?: RecordsSummary;
   error?: string;
 }
 
@@ -25,11 +41,27 @@ interface StatsMonth {
   byCategory: Record<string, number>;
 }
 
+export interface DailyCategoryStat {
+  day: number;
+  byCategory: Record<string, number>;
+}
+
+export interface MonthlyCategoryStat {
+  month: number;
+  byCategory: Record<string, number>;
+}
+
 export interface StatsData {
   currentMonth: StatsMonth;
   previousMonth: StatsMonth;
   currentMonthDaily: Array<{ day: number; amount: number }>;
   previousMonthDaily: Array<{ day: number; amount: number }>;
+  currentMonthDailyByCategory?: DailyCategoryStat[];
+  yearMonthlyByCategory?: MonthlyCategoryStat[];
+  availableYearRange?: {
+    minYear: number | null;
+    maxYear: number | null;
+  };
   yearIncome?: number;
   yearSavings: number;
   yearExpense: number;
@@ -198,12 +230,19 @@ export const api = {
     });
   },
 
-  getRecords: async (params?: { startDate?: string; endDate?: string; limit?: number; cursor?: string }) => {
+  getRecords: async (params?: {
+    startDate?: string;
+    endDate?: string;
+    limit?: number;
+    cursor?: string;
+    includeSummary?: boolean;
+  }) => {
     const qs = buildQuery({
       startDate: params?.startDate,
       endDate: params?.endDate,
       limit: params?.limit,
       cursor: params?.cursor,
+      includeSummary: params?.includeSummary ? '1' : undefined,
     });
     return request<ApiRecord[]>(`/api/records${qs}`);
   },
