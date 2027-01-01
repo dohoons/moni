@@ -116,6 +116,7 @@ export function buildSqliteDump(records: RecordRow[], templates: TemplateRow[]):
     '  date TEXT NOT NULL,',
     '  amount REAL NOT NULL,',
     "  memo TEXT NOT NULL DEFAULT '',",
+    "  note TEXT NOT NULL DEFAULT '',",
     "  method TEXT NOT NULL DEFAULT '',",
     "  category TEXT NOT NULL DEFAULT '',",
     '  created TEXT NOT NULL,',
@@ -144,11 +145,12 @@ export function buildSqliteDump(records: RecordRow[], templates: TemplateRow[]):
 
   for (const r of records) {
     lines.push(
-      `INSERT OR REPLACE INTO records (id, date, amount, memo, method, category, created, updated) VALUES (${[
+      `INSERT OR REPLACE INTO records (id, date, amount, memo, note, method, category, created, updated) VALUES (${[
         sqlLiteral(r.id),
         sqlLiteral(r.date),
         sqlLiteral(r.amount),
         sqlLiteral(r.memo),
+        sqlLiteral(r.note ?? ''),
         sqlLiteral(r.method),
         sqlLiteral(r.category),
         sqlLiteral(r.created),

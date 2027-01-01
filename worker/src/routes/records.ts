@@ -5,7 +5,7 @@ import { getTodayKstDate } from '../lib/crypto';
 import { normalizeDateString } from '../lib/csv';
 import { requireAuth, requireScope } from '../middleware/auth';
 
-const ALLOWED_SEARCH_FIELDS = new Set(['memo', 'category', 'method']);
+const ALLOWED_SEARCH_FIELDS = new Set(['memo', 'note', 'category', 'method']);
 
 function mapRecord(row: RecordRow) {
   return {
@@ -13,6 +13,7 @@ function mapRecord(row: RecordRow) {
     date: row.date,
     amount: Number(row.amount),
     memo: row.memo ?? '',
+    note: row.note ?? '',
     method: row.method ? row.method : null,
     category: row.category ? row.category : null,
     created: row.created,
@@ -28,12 +29,12 @@ function parseLimit(raw: string | undefined, defaultValue: number, maxValue = 20
 }
 
 function normalizeSearchFields(raw: string | undefined): string[] {
-  if (!raw) return ['memo'];
+  if (!raw) return ['memo', 'note'];
   const fields = raw
     .split(',')
     .map((f) => f.trim())
     .filter((f) => ALLOWED_SEARCH_FIELDS.has(f));
-  return fields.length > 0 ? Array.from(new Set(fields)) : ['memo'];
+  return fields.length > 0 ? Array.from(new Set(fields)) : ['memo', 'note'];
 }
 
 function escapeLike(value: string): string {
@@ -182,7 +183,7 @@ recordsRoutes.get('/', requireScope('read'), async (c) => {
 
   const [rows, summary] = await Promise.all([
     db.queryAll<RecordRow>(
-      `SELECT id, date, amount, memo, method, category, created, updated
+      `SELECT id, date, amount, memo, note, method, category, created, updated
        FROM records
        ${whereClause}
        ORDER BY date DESC, created DESC, id DESC
@@ -232,7 +233,7 @@ recordsRoutes.get('/search', requireScope('read'), async (c) => {
 
   const [rows, summary] = await Promise.all([
     db.queryAll<RecordRow>(
-      `SELECT id, date, amount, memo, method, category, created, updated
+      `SELECT id, date, amount, memo, note, method, category, created, updated
        FROM records
        ${whereClause}
        ORDER BY date DESC, created DESC, id DESC
@@ -274,6 +275,7 @@ recordsRoutes.post('/', requireScope('append'), async (c) => {
 
   const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : crypto.randomUUID();
   const memo = typeof body.memo === 'string' ? body.memo.trim() : '';
+  const note = typeof body.note === 'string' ? body.note.trim() : '';
   const method = typeof body.method === 'string' ? body.method.trim() : '';
   const rawCategory = typeof body.category === 'string' ? body.category.trim() : '';
   const category = rawCategory || (rawAmount < 0 ? '식비' : '');
@@ -284,7 +286,7 @@ recordsRoutes.post('/', requireScope('append'), async (c) => {
   const db = c.get('db');
   const auth = c.get('auth');
   const existing = await db.queryFirst<RecordRow>(
-    'SELECT id, date, amount, memo, method, category, created, updated FROM records WHERE id = ?',
+    'SELECT id, date, amount, memo, note, method, category, created, updated FROM records WHERE id = ?',
     [id]
   );
 
@@ -293,22 +295,23 @@ recordsRoutes.post('/', requireScope('append'), async (c) => {
     return c.json({ success: false, error: 'Conflict: Record id already exists' }, 409);
   }
 
-  const nextRow: RecordRow = { id, date, amount: rawAmount, memo, method, category, created, updated };
+  const nextRow: RecordRow = { id, date, amount: rawAmount, memo, note, method, category, created, updated };
   const auditId = crypto.randomUUID();
   const actorName = auth.type === 'pat' ? auth.name : auth.email;
 
   await db.batch([
     {
-      sql: `INSERT INTO records (id, date, amount, memo, method, category, created, updated)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      sql: `INSERT INTO records (id, date, amount, memo, note, method, category, created, updated)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               date = excluded.date,
               amount = excluded.amount,
               memo = excluded.memo,
+              note = excluded.note,
               method = excluded.method,
               category = excluded.category,
               updated = excluded.updated`,
-      params: [id, date, rawAmount, memo, method, category, created, updated],
+      params: [id, date, rawAmount, memo, note, method, category, created, updated],
     },
     {
       sql: `INSERT INTO record_audit_logs (id, record_id, action, actor_type, actor_name, before_json, after_json, created_at)
@@ -345,7 +348,7 @@ recordsRoutes.patch('/:id', requireScope('write'), async (c) => {
 
   const db = c.get('db');
   const existing = await db.queryFirst<RecordRow>(
-    'SELECT id, date, amount, memo, method, category, created, updated FROM records WHERE id = ?',
+    'SELECT id, date, amount, memo, note, method, category, created, updated FROM records WHERE id = ?',
     [id]
   );
   if (!existing) {
@@ -365,6 +368,8 @@ recordsRoutes.patch('/:id', requireScope('write'), async (c) => {
 
   const nextMemo =
     body.memo !== undefined ? (body.memo ? String(body.memo) : '') : existing.memo;
+  const nextNote =
+    body.note !== undefined ? (body.note ? String(body.note).trim() : '') : existing.note;
   const nextMethod =
     body.method !== undefined ? (body.method ? String(body.method) : '') : existing.method;
   const nextCategory =
@@ -376,6 +381,7 @@ recordsRoutes.patch('/:id', requireScope('write'), async (c) => {
     date: nextDate,
     amount: nextAmount,
     memo: nextMemo,
+    note: nextNote,
     method: nextMethod,
     category: nextCategory,
     created: existing.created,
@@ -388,9 +394,9 @@ recordsRoutes.patch('/:id', requireScope('write'), async (c) => {
   await db.batch([
     {
       sql: `UPDATE records
-            SET date = ?, amount = ?, memo = ?, method = ?, category = ?, updated = ?
+            SET date = ?, amount = ?, memo = ?, note = ?, method = ?, category = ?, updated = ?
             WHERE id = ?`,
-      params: [nextDate, nextAmount, nextMemo, nextMethod, nextCategory, nowIso, id],
+      params: [nextDate, nextAmount, nextMemo, nextNote, nextMethod, nextCategory, nowIso, id],
     },
     {
       sql: `INSERT INTO record_audit_logs (id, record_id, action, actor_type, actor_name, before_json, after_json, created_at)
@@ -421,7 +427,7 @@ recordsRoutes.delete('/:id', requireScope('write'), async (c) => {
   const id = c.req.param('id');
   const db = c.get('db');
   const existing = await db.queryFirst<RecordRow>(
-    'SELECT id, date, amount, memo, method, category, created, updated FROM records WHERE id = ?',
+    'SELECT id, date, amount, memo, note, method, category, created, updated FROM records WHERE id = ?',
     [id]
   );
   if (!existing) {

@@ -47,6 +47,7 @@ function SyncQueueModal({ isOpen, onClose, onAfterClose, onRecordsUpdated }: Syn
           amount: record.data.amount,
           date: record.data.date,
           memo: record.data.memo ?? null,
+          note: record.data.note,
           method: record.data.method ?? null,
           category: record.data.category ?? null,
         });
@@ -55,6 +56,7 @@ function SyncQueueModal({ isOpen, onClose, onAfterClose, onRecordsUpdated }: Syn
           amount: record.data.amount ?? 0,
           date: record.data.date ?? getTodayDate(),
           memo: record.data.memo ?? null,
+          note: record.data.note,
           method: record.data.method ?? null,
           category: record.data.category ?? null,
         });

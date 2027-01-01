@@ -24,7 +24,7 @@ interface UseSyncResult {
   deleteRecord: (id: string) => Promise<{ queued?: boolean }>;
 }
 
-type CachedRecord = Pick<TransactionRecord, 'id' | 'amount' | 'date' | 'memo' | 'method' | 'category'>;
+type CachedRecord = Pick<TransactionRecord, 'id' | 'amount' | 'date' | 'memo' | 'note' | 'method' | 'category'>;
 
 /**
  * 오프라인 동기화 Hook (React Query)
@@ -65,6 +65,7 @@ export function useSync(): UseSyncResult {
               amount: record.data.amount,
               date: record.data.date,
               memo: record.data.memo ?? null,
+              note: record.data.note,
               method: record.data.method ?? null,
               category: record.data.category ?? null,
             });
@@ -73,6 +74,7 @@ export function useSync(): UseSyncResult {
               amount: record.data.amount ?? 0,
               date: record.data.date ?? getTodayDate(),
               memo: record.data.memo ?? null,
+              note: record.data.note,
               method: record.data.method ?? null,
               category: record.data.category ?? null,
             });
@@ -112,6 +114,7 @@ export function useSync(): UseSyncResult {
           amount: data.amount,
           date,
           memo: data.memo ?? null,
+          note: data.note,
           method: data.method ?? null,
           category: data.category ?? null,
         });
@@ -122,6 +125,7 @@ export function useSync(): UseSyncResult {
           amount: data.amount,
           date,
           memo: data.memo ?? null,
+          note: data.note,
           method: data.method ?? null,
           category: data.category ?? null,
         });
@@ -144,6 +148,7 @@ export function useSync(): UseSyncResult {
           amount: data.amount,
           date: data.date,
           memo: data.memo ?? null,
+          note: data.note,
           method: data.method ?? null,
           category: data.category ?? null,
         });
@@ -170,6 +175,7 @@ export function useSync(): UseSyncResult {
             amount: record.amount,
             date: record.date,
             memo: record.memo,
+            note: record.note,
             method: record.method,
             category: record.category,
           });

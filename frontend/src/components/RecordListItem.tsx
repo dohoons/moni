@@ -22,6 +22,7 @@ function RecordListItem({
 }: RecordListItemProps) {
   const isSaving = Boolean(record._isSaving);
   const isIncome = record.amount > 0;
+  const detailNote = !isIncome ? (record.note?.trim() || '') : '';
   const hasMemo = Boolean(record.memo?.trim());
   const displayMemo = !hasMemo && record.category === '식비'
     ? '식비'
@@ -93,6 +94,11 @@ function RecordListItem({
               <span className="text-[#8B95A1]">{record.method}</span>
             )}
           </div>
+          {detailNote && (
+            <p className="mt-0.5 truncate text-[12px] text-[#6B7684]">
+              {detailNote}
+            </p>
+          )}
         </div>
       </div>
 

@@ -29,6 +29,7 @@ export interface ApiRecord {
   date: string;
   amount: number;
   memo: string;
+  note?: string;
   method: PaymentMethod | null;
   category: string | null;
   created: string;
@@ -250,7 +251,7 @@ export const api = {
   searchRecords: async (params: { q: string; fields?: string[]; limit?: number; cursor?: string }) => {
     const qs = buildQuery({
       q: params.q,
-      fields: (params.fields || ['memo']).join(','),
+      fields: (params.fields || ['memo', 'note']).join(','),
       limit: params.limit,
       cursor: params.cursor,
     });

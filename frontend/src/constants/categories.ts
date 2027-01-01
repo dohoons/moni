@@ -42,3 +42,13 @@ export const CATEGORY_MAP: Record<string, Category> = {
   '용': '용돈',
   '이': '이자',
 } as const;
+
+// 식비 빠른입력 단축어 (카테고리 '식비' + 메모 자동 입력)
+export const FOOD_MEMO_SHORTCUT_MAP: Record<string, string> = {
+  '외': '외식',
+  '배': '배달음식',
+  '편': '편의점',
+} as const;
+
+// 세부 메모 빠른 키워드 버튼
+export const QUICK_NOTE_WORDS = ['맥주', '과자', '커피', '음료'] as const;

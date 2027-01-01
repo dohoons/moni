@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { motion } from 'motion/react';
 import { overlay } from 'overlay-kit';
 import { type ParsedInput } from '../lib/parser';
-import { INCOME_CATEGORIES, EXPENSE_CATEGORIES, type PaymentMethod } from '../constants';
+import { INCOME_CATEGORIES, EXPENSE_CATEGORIES, QUICK_NOTE_WORDS, type PaymentMethod } from '../constants';
 import { useDialogViewport } from '../hooks/useDialogViewport';
 import { showAlert, showConfirm } from '../services/message-dialog';
 import type { Template } from '../services/api';
@@ -19,6 +19,7 @@ export interface Record {
   date: string;
   amount: number;
   memo: string;
+  note?: string;
   method: PaymentMethod | null;
   category: string | null;
   created: string;
@@ -51,6 +52,7 @@ interface DetailFormState {
   method: PaymentMethod | '';
   category: string;
   date: string;
+  note: string;
 }
 
 type DetailEntryInnerProps = Omit<DetailEntryProps, 'initialParsed' | 'initialTemplate'> & {
@@ -81,6 +83,7 @@ function buildInitialFormState({
       method: editRecord.method || '',
       category: editRecord.category || '',
       date: editRecord.date,
+      note: editRecord.note || '',
     };
   }
 
@@ -92,6 +95,7 @@ function buildInitialFormState({
       method: initialTemplate.method || '',
       category: initialTemplate.category || '',
       date: getTodayDate(),
+      note: '',
     };
   }
 
@@ -102,6 +106,7 @@ function buildInitialFormState({
     method: initialParsed?.method || '',
     category: initialParsed?.category || '',
     date: getTodayDate(),
+    note: initialParsed?.note || '',
   };
 }
 
@@ -123,6 +128,8 @@ function DetailEntryInner({
   const [method, setMethod] = useState<PaymentMethod | ''>(initialFormState.method);
   const [category, setCategory] = useState(initialFormState.category);
   const [date, setDate] = useState(initialFormState.date);
+  const [note, setNote] = useState(initialFormState.note);
+  const noteTextareaRef = useRef<HTMLTextAreaElement>(null);
   const { isMobile } = useDialogViewport(isOpen);
 
   const isEditMode = editRecord !== null;
@@ -176,6 +183,8 @@ function DetailEntryInner({
   const parsedMethod = method || null;
   const parsedCategory = category.trim() || null;
 
+  const trimmedNote = note.trim();
+
   const isUnchangedInEditMode =
     isEditMode &&
     !!editRecord &&
@@ -183,7 +192,22 @@ function DetailEntryInner({
     parsedMemo === (editRecord.memo || null) &&
     parsedMethod === (editRecord.method || null) &&
     parsedCategory === (editRecord.category || null) &&
-    date === editRecord.date;
+    date === editRecord.date &&
+    trimmedNote === initialFormState.note.trim();
+
+  const handleAppendQuickWord = (word: string) => {
+    const base = note.trim();
+    const nextValue = base ? `${base}, ${word} ` : `${word} `;
+    setNote(nextValue);
+
+    requestAnimationFrame(() => {
+      const textarea = noteTextareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      const caret = nextValue.length;
+      textarea.setSelectionRange(caret, caret);
+    });
+  };
 
   const handleSubmit = async () => {
     if (!isValidAmount) {
@@ -205,6 +229,7 @@ function DetailEntryInner({
       memo: parsedMemo,
       method: parsedMethod,
       category: parsedCategory,
+      note: isIncome ? '' : trimmedNote,
     };
 
     if (isEditMode && editRecord) {
@@ -217,6 +242,7 @@ function DetailEntryInner({
       setIsIncome(false);
       setAmount('');
       setMemo('');
+      setNote('');
       setMethod('');
       setCategory('');
     }
@@ -455,6 +481,39 @@ function DetailEntryInner({
               />
             </div>
           </div>
+
+          {/* Single-field Optional Detail Note */}
+          {!isIncome && (
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label htmlFor="detail-note" className="text-[12.5px] font-semibold text-[#4E5968]">
+                  세부 메모 <span className="font-normal text-[#8B95A1]">(선택)</span>
+                </label>
+                <div className="flex items-center gap-1">
+                  {QUICK_NOTE_WORDS.map((word) => (
+                    <button
+                      key={word}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleAppendQuickWord(word)}
+                      className="rounded-full bg-[#F2F4F6] px-2 py-0.5 text-[11px] font-semibold text-[#4E5968] transition-colors hover:bg-[#E5E8EB] hover:text-[#191F28]"
+                    >
+                      {word}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <textarea
+                ref={noteTextareaRef}
+                id="detail-note"
+                rows={2}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="예: 맥주 6000, 과자 3000"
+                className="w-full resize-none rounded-[14px] border border-transparent bg-[#F2F4F6] px-4 py-3 text-[14.5px] font-medium text-[#191F28] outline-none transition-all placeholder:font-normal placeholder:text-[#8B95A1] focus:border-[#3182F6] focus:bg-white focus:ring-[3px] focus:ring-[#3182F6]/12"
+              />
+            </div>
+          )}
         </div>
 
         {/* Footer */}

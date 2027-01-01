@@ -16,7 +16,7 @@ import type { Record as TransactionRecord } from '../components/DetailEntry';
 type RecordLike = TransactionRecord & { updated?: string };
 
 const getChangedFields = (before: HistoryRecordSnapshot, after: HistoryRecordSnapshot) => {
-  return HISTORY_FIELDS.filter((field) => before[field] !== after[field]);
+  return HISTORY_FIELDS.filter((field) => (before[field] ?? '') !== (after[field] ?? ''));
 };
 
 interface CreateWithHistoryInput {
