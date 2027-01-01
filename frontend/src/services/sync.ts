@@ -13,6 +13,7 @@ interface PendingRecord {
     amount?: number;
     date?: string;
     memo: string | null;
+    note?: string;
     method: PaymentMethod | null;
     category: string | null;
   };
@@ -50,6 +51,7 @@ export function addPendingRecord(record: {
   amount?: number;
   date?: string;
   memo?: string | null;
+  note?: string;
   method?: PaymentMethod | null;
   category?: string | null;
 }): string {
@@ -63,6 +65,7 @@ export function addPendingRecord(record: {
       amount: record.amount,
       date: record.date,
       memo: record.memo ?? null,
+      note: record.note,
       method: record.method ?? null,
       category: record.category ?? null,
     },

@@ -226,7 +226,7 @@ export async function runGoogleSheetsBackup(
 
   const [records, templates] = await Promise.all([
     db.queryAll<RecordRow>(
-      `SELECT id, date, amount, memo, method, category, created, updated
+      `SELECT id, date, amount, memo, note, method, category, created, updated
        FROM records
        ORDER BY date DESC, created DESC, id DESC`
     ),
@@ -289,7 +289,7 @@ export async function runGoogleSheetsBackup(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          ranges: ['Data!A:H', 'Templates!A:L', 'BackupMeta!A:B'],
+          ranges: ['Data!A:I', 'Templates!A:L', 'BackupMeta!A:B'],
         }),
       }
     );
@@ -300,12 +300,13 @@ export async function runGoogleSheetsBackup(
     }
 
     const dataValues: Array<Array<string | number>> = [
-      ['id', 'date', 'amount', 'memo', 'method', 'category', 'created', 'updated'],
+      ['id', 'date', 'amount', 'memo', 'note', 'method', 'category', 'created', 'updated'],
       ...records.map((r) => [
         r.id,
         r.date,
         Number(r.amount),
         r.memo || '',
+        r.note || '',
         r.method || '',
         r.category || '',
         r.created,

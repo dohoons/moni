@@ -59,7 +59,7 @@ function Search() {
     try {
       const response = await api.searchRecords({
         q: trimmed,
-        fields: ['memo'],
+        fields: ['memo', 'note'],
         limit: PAGE_SIZE,
       });
       const nextRecords = response.data || [];
@@ -95,7 +95,7 @@ function Search() {
     try {
       const response = await api.searchRecords({
         q: searchedQuery,
-        fields: ['memo'],
+        fields: ['memo', 'note'],
         limit: PAGE_SIZE,
         cursor,
       });
@@ -166,6 +166,7 @@ function Search() {
     const prevSummary = summary;
     const nextAmount = parsed.amount !== undefined ? parsed.amount : targetRecord?.amount ?? 0;
     const nextMemo = parsed.memo !== undefined ? parsed.memo || '' : targetRecord?.memo ?? '';
+    const nextNote = parsed.note !== undefined ? parsed.note || '' : targetRecord?.note ?? '';
 
     setRecords((old) =>
       old.map((record) =>
@@ -175,6 +176,7 @@ function Search() {
               _original: { ...record },
               amount: nextAmount,
               memo: nextMemo,
+              note: nextNote,
               method: parsed.method !== undefined ? parsed.method : record.method,
               category: parsed.category !== undefined ? parsed.category : record.category,
               date,
@@ -191,7 +193,9 @@ function Search() {
       }
 
       const loweredQuery = searchedQuery.toLowerCase();
-      const stillMatches = nextMemo.toLowerCase().includes(loweredQuery);
+      const stillMatches =
+        nextMemo.toLowerCase().includes(loweredQuery) ||
+        nextNote.toLowerCase().includes(loweredQuery);
 
       if (targetRecord && prevSummary) {
         const oldAmount = targetRecord.amount;
@@ -221,7 +225,11 @@ function Search() {
                 }
               : record
           )
-          .filter((record) => record.memo.toLowerCase().includes(loweredQuery))
+          .filter(
+            (record) =>
+              record.memo.toLowerCase().includes(loweredQuery) ||
+              (record.note || '').toLowerCase().includes(loweredQuery)
+          )
       );
     } catch (err) {
       console.error('Failed to update record:', err);

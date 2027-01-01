@@ -90,14 +90,14 @@ dataRoutes.get('/export/csv', requireScope('read'), async (c) => {
   }
 
   const rows = await db.queryAll<RecordRow>(
-    `SELECT id, date, amount, memo, method, category, created, updated
+    `SELECT id, date, amount, memo, note, method, category, created, updated
      FROM records
      ORDER BY date DESC, created DESC, id DESC`
   );
 
   const csv = serializeCsv(
-    ['id', 'date', 'amount', 'memo', 'method', 'category', 'created', 'updated'],
-    rows.map((r) => [r.id, r.date, r.amount, r.memo, r.method, r.category, r.created, r.updated])
+    ['id', 'date', 'amount', 'memo', 'note', 'method', 'category', 'created', 'updated'],
+    rows.map((r) => [r.id, r.date, r.amount, r.memo, r.note, r.method, r.category, r.created, r.updated])
   );
 
   return new Response(csv, {
@@ -119,7 +119,7 @@ dataRoutes.get('/export/sql', requireScope('read'), async (c) => {
 
   const [records, templates] = await Promise.all([
     db.queryAll<RecordRow>(
-      `SELECT id, date, amount, memo, method, category, created, updated
+      `SELECT id, date, amount, memo, note, method, category, created, updated
        FROM records
        ORDER BY date DESC, created DESC, id DESC`
     ),
@@ -170,6 +170,7 @@ dataRoutes.post('/import/csv', requireSessionOnly, async (c) => {
     const idxDate = colIndex('date');
     const idxAmount = colIndex('amount');
     const idxMemo = colIndex('memo');
+    const idxNote = colIndex('note');
     const idxMethod = colIndex('method');
     const idxCategory = colIndex('category');
     const idxCreated = colIndex('created');
@@ -195,22 +196,24 @@ dataRoutes.post('/import/csv', requireSessionOnly, async (c) => {
 
       const id = idxId >= 0 && row[idxId]?.trim() ? row[idxId].trim() : crypto.randomUUID();
       const memo = idxMemo >= 0 ? (row[idxMemo] ?? '').trim() : '';
+      const note = idxNote >= 0 ? (row[idxNote] ?? '').trim() : '';
       const method = idxMethod >= 0 ? (row[idxMethod] ?? '').trim() : '';
       const category = idxCategory >= 0 ? (row[idxCategory] ?? '').trim() : '';
       const created = idxCreated >= 0 && row[idxCreated]?.trim() ? row[idxCreated].trim() : now;
       const updated = idxUpdated >= 0 && row[idxUpdated]?.trim() ? row[idxUpdated].trim() : created;
 
       statements.push({
-        sql: `INSERT INTO records (id, date, amount, memo, method, category, created, updated)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO records (id, date, amount, memo, note, method, category, created, updated)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 date = excluded.date,
                 amount = excluded.amount,
                 memo = excluded.memo,
+                note = excluded.note,
                 method = excluded.method,
                 category = excluded.category,
                 updated = excluded.updated`,
-        params: [id, date, amount, memo, method, category, created, updated],
+        params: [id, date, amount, memo, note, method, category, created, updated],
       });
     }
   } else {
@@ -219,6 +222,7 @@ dataRoutes.post('/import/csv', requireSessionOnly, async (c) => {
     const idxType = colIndex('type');
     const idxAmount = colIndex('amount');
     const idxMemo = colIndex('memo');
+    const idxNote = colIndex('note');
     const idxMethod = colIndex('method');
     const idxCategory = colIndex('category');
     const idxUseCount = colIndex('usecount');

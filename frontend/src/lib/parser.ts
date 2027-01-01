@@ -1,14 +1,18 @@
 import { METHOD_MAP, type PaymentMethod } from '../constants';
-import { CATEGORY_MAP } from '../constants/categories';
+import { CATEGORY_MAP, FOOD_MEMO_SHORTCUT_MAP } from '../constants/categories';
 
 export type ParsedInput = {
   amount: number;
   memo: string | null;
   method: PaymentMethod | null;
   category: string | null;
+  note?: string;
 };
 
-const CONFLICTING_SHORTCUTS = Object.keys(METHOD_MAP).filter((key) => key in CATEGORY_MAP);
+const CONFLICTING_SHORTCUTS = [
+  ...Object.keys(METHOD_MAP).filter((key) => key in CATEGORY_MAP || key in FOOD_MEMO_SHORTCUT_MAP),
+  ...Object.keys(CATEGORY_MAP).filter((key) => key in FOOD_MEMO_SHORTCUT_MAP),
+];
 if (CONFLICTING_SHORTCUTS.length > 0) {
   throw new Error(`Shortcut conflict detected: ${CONFLICTING_SHORTCUTS.join(', ')}`);
 }
@@ -50,6 +54,11 @@ export function parseSmartEntry(input: string): ParsedInput {
   for (const token of tokens.slice(1)) {
     if (METHOD_MAP[token]) {
       result.method = METHOD_MAP[token];
+    } else if (result.amount < 0 && FOOD_MEMO_SHORTCUT_MAP[token] && !result.memo) {
+      result.memo = FOOD_MEMO_SHORTCUT_MAP[token];
+      if (!result.category) {
+        result.category = '식비';
+      }
     } else if (!result.memo) {
       result.memo = token;
     } else if (!result.category) {
@@ -57,10 +66,15 @@ export function parseSmartEntry(input: string): ParsedInput {
       const mappedCategory = CATEGORY_MAP[token];
       if (mappedCategory) {
         result.category = mappedCategory;
+      } else if (result.amount < 0 && FOOD_MEMO_SHORTCUT_MAP[token]) {
+        result.category = '식비';
+        result.memo = `${result.memo} ${FOOD_MEMO_SHORTCUT_MAP[token]}`;
       } else {
         // 유효하지 않은 카테고리는 메모에 추가
         result.memo = result.memo ? `${result.memo} ${token}` : token;
       }
+    } else {
+      result.memo = `${result.memo} ${token}`;
     }
   }
 

@@ -340,6 +340,7 @@ function Archive() {
                 _original: { ...r },
                 amount: nextAmount,
                 memo: parsed.memo !== undefined ? (parsed.memo || '') : r.memo,
+                note: parsed.note !== undefined ? (parsed.note || '') : (r.note || ''),
                 method: parsed.method !== undefined ? parsed.method : r.method,
                 category: parsed.category !== undefined ? parsed.category : r.category,
                 date,

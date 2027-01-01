@@ -40,6 +40,7 @@ export interface RecordRow {
   date: string;
   amount: number;
   memo: string;
+  note: string;
   method: string;
   category: string;
   created: string;

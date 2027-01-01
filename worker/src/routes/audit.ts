@@ -79,7 +79,7 @@ auditRoutes.post('/:id/restore', async (c) => {
   }
 
   const current = await db.queryFirst<RecordRow>(
-    'SELECT id, date, amount, memo, method, category, created, updated FROM records WHERE id = ?',
+    'SELECT id, date, amount, memo, note, method, category, created, updated FROM records WHERE id = ?',
     [log.record_id]
   );
 
@@ -90,17 +90,19 @@ auditRoutes.post('/:id/restore', async (c) => {
   if (before) {
     const restoredRow: RecordRow = {
       ...before,
+      note: before.note || '',
       updated: nowIso,
     };
 
     await db.batch([
       {
-        sql: `INSERT INTO records (id, date, amount, memo, method, category, created, updated)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO records (id, date, amount, memo, note, method, category, created, updated)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET
                 date = excluded.date,
                 amount = excluded.amount,
                 memo = excluded.memo,
+                note = excluded.note,
                 method = excluded.method,
                 category = excluded.category,
                 created = excluded.created,
@@ -110,6 +112,7 @@ auditRoutes.post('/:id/restore', async (c) => {
           restoredRow.date,
           restoredRow.amount,
           restoredRow.memo || '',
+          restoredRow.note || '',
           restoredRow.method || '',
           restoredRow.category || '',
           restoredRow.created,

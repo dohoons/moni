@@ -9,6 +9,7 @@ export const HISTORY_FIELD_ENTRIES = [
   ['date', '날짜'],
   ['amount', '금액'],
   ['memo', '메모'],
+  ['note', '세부 메모'],
   ['method', '결제수단'],
   ['category', '카테고리'],
 ] as const;
@@ -21,6 +22,7 @@ export interface HistoryRecordSnapshot {
   date: string;
   amount: number;
   memo: string;
+  note?: string;
   method: ParsedInput['method'];
   category: string | null;
   created?: string;
@@ -47,6 +49,7 @@ export function toHistorySnapshot(record: RecordLike): HistoryRecordSnapshot {
     date: record.date,
     amount: record.amount,
     memo: record.memo || '',
+    note: record.note || '',
     method: record.method || null,
     category: record.category || null,
     created: record.created,
@@ -58,6 +61,7 @@ export function toParsedInput(snapshot: HistoryRecordSnapshot): ParsedInput {
   return {
     amount: snapshot.amount,
     memo: snapshot.memo || null,
+    note: snapshot.note || '',
     method: snapshot.method,
     category: snapshot.category || null,
   };
@@ -129,6 +133,7 @@ export function buildAfterSnapshot(
     date,
     amount: parsed.amount !== undefined ? parsed.amount : before.amount,
     memo: parsed.memo !== undefined ? parsed.memo || '' : before.memo,
+    note: parsed.note !== undefined ? parsed.note || '' : before.note || '',
     method: parsed.method !== undefined ? parsed.method : before.method,
     category: parsed.category !== undefined ? parsed.category : before.category,
   };
