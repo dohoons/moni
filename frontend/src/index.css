@@ -78,7 +78,7 @@ input[type='number'] {
 
 /* Prevent iOS Safari auto-zoom when focusing small text inputs */
 @supports (-webkit-touch-callout: none) {
-  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([data-amount-input]),
   textarea,
   select {
     font-size: 16px;

@@ -98,7 +98,7 @@ function RecordListItem({
 
       {/* Tabular Amount */}
       <div className={`shrink-0 text-right text-[15.5px] font-bold tracking-[-0.02em] tabular-nums ${amountColorClass}`}>
-        {isIncome ? '+' : '-'}
+        {isIncome ? '+' : ''}
         {Math.abs(record.amount).toLocaleString()}
         <span className="ml-0.5 text-[13px] font-semibold opacity-75">원</span>
       </div>

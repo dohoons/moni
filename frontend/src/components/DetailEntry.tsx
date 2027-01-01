@@ -347,6 +347,7 @@ function DetailEntryInner({
               </span>
               <input
                 id="amount"
+                data-amount-input
                 type="number"
                 inputMode="numeric"
                 min="1"
